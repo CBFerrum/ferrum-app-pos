@@ -1,5 +1,5 @@
 package: pos
-version: 0.1.1
+version: 0.1.2
 label: Point of Sale
 description: Registers and cashier sessions, fast offline-tolerant POS invoices with split payments and returns, loyalty points, cash control, and end-of-day consolidation into sales invoices and the books.
 depends: [core, accounting, inventory, selling]
