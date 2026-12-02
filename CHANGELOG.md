@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.22.0
+
+Database: one new nullable field (`PosInvoiceItem.weight_source`, package `pos` 0.1.1); the schema sync adds it. Gate
+receipts of `approve` and `take_over` no longer keep the person's address.
+
+- **The till prints to the register's printer** (S16): a receipt printer paired on this computer (Shift, Devices: USB or
+  serial, Chrome or Edge) gets the original, encoded in the till from the register's lines (ESC/POS, a code page per
+  line, a line in a script no code page holds drawn as an image), with the drawer's kick when the register says the
+  sale opens it. What came out is said to the register: nothing sent gives the original back for the next press; a
+  print that broke off asks the cashier whether it came out. **Receipts in doubt** (Shift) lists originals nobody
+  settled. Devices also has a test page and the drawer with no sale (a reason, and an approval beyond the cashier's
+  limits). A sale made offline and paid in cash records its drawer's opening as it arrives.
+- **Customer display**: a window for a second screen that follows the till: lines, total, change, thank you.
+- **Camera scan**: the browser's barcode detector where it has one, else zxing-wasm, loaded on the press.
+- **Scale**: a paired serial scale weighs the selected line; a line says whether its weight was read or typed.
+- **No address in a kept receipt**: `approve` answers the approver's address, and `take_over` the operator's, in the
+  first answer only (`answer_once`); a repeat is told so.
+
 ## 0.21.1
 
 A fault fixed (Sharing K0-7); no database change. Builds against Ferrum with K0-1 (one read path, `reports::readable_*`).
