@@ -39,6 +39,7 @@ import { denominations } from "./lib/shift";
 
 // Returns need the server, and are not needed to sell: they load when first asked for.
 const ReturnDesk = lazy(() => import("./Returns"));
+const DevicesDialog = lazy(() => import("./Devices"));
 
 /** The return desk's dialog, drawn while its code loads: an overlay, so the till behind it does not move. */
 function ReturnsLoading({ onClose }: { onClose: () => void }) {
@@ -81,7 +82,7 @@ function GroupPanel({ tab, children }: { tab: string | null; children: ReactNode
 /** Said when a sale that had a card on it comes back: the code was never kept. */
 const cardAgain = () => tr("This sale had a card on a line. The code was not kept: scan or type it again before paying.");
 
-type Dialog = null | "pay" | "held" | "returns" | "keys" | "pin" | "variant";
+type Dialog = null | "pay" | "held" | "returns" | "keys" | "pin" | "variant" | "devices";
 
 export interface TillProps {
   profile: Doc;
@@ -686,6 +687,8 @@ export function Till({ profile, session, modes, book, manager, limits: known, re
               <MenuItem onSelect={() => (close(), shift("/shift#cash"))}>{tr("Cash in or out")}</MenuItem>
               {manager && <MenuItem onSelect={() => (close(), shift("/differences"))}>{tr("Price differences")}</MenuItem>}
               <MenuItem onSelect={() => (close(), setDialog("pin"))}>{tr("Set my PIN")}</MenuItem>
+              <MenuItem onSelect={() => (close(), setDialog("devices"))}>{tr("Devices")}</MenuItem>
+              <MenuItem onSelect={() => (close(), shift("/doubt"))}>{tr("Receipts in doubt")}</MenuItem>
               {onSwitch && (
                 <MenuItem
                   onSelect={() => {
@@ -926,6 +929,11 @@ export function Till({ profile, session, modes, book, manager, limits: known, re
         </Guard>
       )}
       {dialog === "pin" && <SetPinDialog profile={profileId} offline={away || serverDown()} onClose={() => setDialog(null)} />}
+      {dialog === "devices" && (
+        <Suspense fallback={null}>
+          <DevicesDialog profile={profileId} session={session.id} limits={limits} reasons={reasons} offline={away || serverDown()} onClose={() => setDialog(null)} />
+        </Suspense>
+      )}
       {asker.node}
       {receipt && <ReceiptDialog profile={profile} session={session.id} sale={receipt} limits={limits} reasons={reasons} offline={away || serverDown()} onClose={() => setReceipt(null)} />}
     </div>

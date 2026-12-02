@@ -115,7 +115,7 @@ pub(crate) async fn print(hc: &mut HookCtx<'_>, session: &Doc, params: &Value) -
     let event = record(hc, &doc, json!({"kind": "Original", "state": state, "device": device.as_ref().map(|p| p.id)})).await?;
     let drawer = match &device {
         Some(p) if p.drawer && crate::devices::cash_taken(&doc) => {
-            crate::devices::opened_for_sale(hc, &doc, id(session, "id").unwrap_or_default(), p.id, &event).await?
+            crate::devices::opened_for_sale(hc, &doc, id(session, "id").unwrap_or_default(), Some(p.id), &event).await?
         }
         _ => false,
     };

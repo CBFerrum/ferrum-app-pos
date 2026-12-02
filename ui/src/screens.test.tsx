@@ -14,7 +14,9 @@ import { CartLines, SaleDiscount, Totals } from "./Cart";
 import { HeldDialog, KeysDialog } from "./Held";
 import { AskDialog, SetPinDialog } from "./Approval";
 import { CardLine } from "./Card";
-import { PayDialog, ReceiptDialog } from "./Pay";
+import { DidItPrint, PayDialog, ReceiptDialog } from "./Pay";
+import DevicesDialog from "./Devices";
+import { inDoubt } from "./Doubt";
 import ReceiptMore from "./ReceiptMore";
 import ReturnDesk, { dayOf, Sale, when } from "./Returns";
 import Unreceipted from "./Unreceipted";
@@ -693,5 +695,29 @@ describe("a sale's day and time", () => {
     } finally {
       setTimeZone(undefined);
     }
+  });
+});
+
+describe("receipt printers", () => {
+  it("print_unknown_asks_person: the dialog asks whether a broken-off receipt came out", () => {
+    const html = draw(<DidItPrint onAnswer={() => {}} />);
+    expect(html).toContain("Did the receipt come out whole?");
+    expect(html).toContain("Yes, it printed");
+    expect(html).toContain("No, nothing usable");
+  });
+
+  it("receipts in doubt: unknown at once, issued only after two minutes", () => {
+    const now = Date.parse("2026-12-01T10:05:00Z");
+    const rows = [
+      { id: "a", state: "Issued", printed_at: "2026-12-01T10:04:00Z" },
+      { id: "b", state: "Issued", printed_at: "2026-12-01T10:02:59Z" },
+      { id: "c", state: "Unknown", printed_at: "2026-12-01T10:04:59Z" },
+    ];
+    expect(inDoubt(rows, now).map((r) => r.id)).toEqual(["b", "c"]);
+  });
+
+  it("devices: a register without devices says how receipts print", () => {
+    const html = draw(<DevicesDialog profile="p1" session="s1" limits={UNLIMITED} offline={false} onClose={() => {}} />, (qc) => qc.setQueryData(["pos-devices", "p1"], { rows: [] }));
+    expect(html).toContain("This register has no devices");
   });
 });

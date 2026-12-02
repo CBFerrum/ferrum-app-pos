@@ -327,6 +327,11 @@ impl DocHook for PosInvoiceHook {
         record_difference(hc, doc).await?;
         // A register with a fiscal device: the sale goes to it once, after it commits; its receipt waits for the answer.
         crate::devices::queue_fiscal(hc, &profile, iid).await?;
+        // A sale made offline and paid in cash: the till opened the drawer before it could ask the register, so the opening
+        // is recorded as the sale arrives (once: a sale's drawer opens once, design S14 B3.3).
+        if b(doc, "sold_offline") && crate::devices::cash_taken(doc) {
+            crate::devices::opened_for_sale(hc, doc, id(doc, "pos_opening_entry").unwrap_or_default(), None, &Value::Null).await?;
+        }
         if let Some(before) = before {
             record_shortfalls(hc, doc, &co, &before).await?;
         }

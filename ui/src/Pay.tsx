@@ -8,7 +8,7 @@
 // of paying; its code and PIN live in this window and the one request, never in storage or the queue.
 // With a customer on the sale, the tax invoice can be issued at once.
 
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { lazy, Suspense, useContext, useEffect, useMemo, useState, type FormEvent } from "react";
 import { docPath, errorMessage, todayIso, t as tr, isolate } from "@ferrum/client";
 import { Alert, Badge, Button, confirmDialog, Dialog, Field, Icon, ListSkeleton, placed, toast } from "@ferrum/kit";
@@ -19,7 +19,7 @@ import { Currency, num, titleOf, useMoney, str } from "./fmt";
 import { leftOnCard, perTender, pointsAvailable, pointsFor, pointsValue, round, stillDue, tally, tipProblem, type Paid } from "./lib/pay";
 import { fallbackReceiptHtml, quickCash, type Buyer, type Tender } from "./lib/pos";
 import { serverDown, till, tillAll, unreachable } from "./lib/offline";
-import { cardBalance, paper, printReceipt, voidSale } from "./lib/server";
+import { cardBalance, paper, printReceipt, registerDevices, voidSale } from "./lib/server";
 import { allows, type Limits } from "./lib/rights";
 import { cardProblem, codeOk, lastFour, type CardBalance } from "./lib/stored";
 import { printHtml } from "./print";
@@ -639,6 +639,10 @@ export function ReceiptDialog({
   // The first receipt's event, once the server gave it: a second press fetches its page only.
   const [event, setEvent] = useState<string | null>(null);
   const [note, setNote] = useState<{ tone: "warning" | "error" | "success"; text: string } | null>(null);
+  // A receipt printer's: originals given back in this dialog (each next press is a new ask), and one whose write broke off.
+  const [attempt, setAttempt] = useState(0);
+  const [doubt, setDoubt] = useState<string | null>(null);
+  const qc = useQueryClient();
   const voidable = !kept && !sale.is_return && !sale.exchange && !!sale.id && !!limits && voidReasons.length > 0;
   const voidIt = async (approval: string | undefined, reason: string | undefined) => {
     setAsking(false);
@@ -662,6 +666,19 @@ export function ReceiptDialog({
     try {
       if (kept || !saleId) return own(kept ? tr("This sale is not on the register yet, so this is the till's own receipt, marked as such. The register's numbered receipt is for a copy once the sale is sent.") : tr("This sale has no number from the register yet, so this is the till's own receipt, marked as such."));
       if (offline || serverDown()) return own(tr("The register cannot be reached, so this is the till's own receipt, marked as such. A copy from the register can be printed once it is back."));
+      // A receipt printer this computer has paired: the original goes to it, once; else the browser's dialog, as before.
+      const devices = event ? [] : (await qc.fetchQuery({ queryKey: ["pos-devices", str(profile.id)], queryFn: ({ signal }) => registerDevices(str(profile.id), signal).catch(() => ({ rows: [] })), staleTime: 300_000 })).rows;
+      const drivers = devices.length ? await import("./devices/print") : null;
+      const printer = drivers?.printerOf(devices);
+      if (drivers && printer) {
+        const done = await drivers.toPrinter(session, saleId, printer, attempt);
+        if (done.outcome === "printed") setNote({ tone: "success", text: tr("Printed. Another is a copy, marked as one.") });
+        else if (done.outcome === "not_sent") {
+          setAttempt((n) => n + 1);
+          setNote({ tone: "warning", text: tr("The printer could not be reached, so nothing was printed. Check that it is on and plugged in, then press again.") });
+        } else setDoubt(done.event);
+        return;
+      }
       const ev = event ?? (await printReceipt(session, saleId)).event;
       setEvent(ev);
       printHtml(await paper(ev));
@@ -671,6 +688,20 @@ export function ReceiptDialog({
       else setNote({ tone: "error", text: errorMessage(e) });
     } finally {
       setPrinting(false);
+    }
+  };
+  // The person says whether the receipt whose write broke off came out: if not, the original is the sale's again.
+  const settleDoubt = async (printed: boolean) => {
+    try {
+      await (await import("./devices/print")).answer(doubt!, printed);
+      setDoubt(null);
+      if (printed) setNote({ tone: "success", text: tr("Printed. Another is a copy, marked as one.") });
+      else {
+        setAttempt((n) => n + 1);
+        setNote({ tone: "warning", text: tr("Not printed: press Print receipt again for the original.") });
+      }
+    } catch (e) {
+      setNote({ tone: "error", text: errorMessage(e) });
     }
   };
   const paidWith = ((sale.payments as Doc[] | undefined) ?? []).filter((p) => num(p.amount) !== 0);
@@ -731,6 +762,7 @@ export function ReceiptDialog({
           )}
           {kept && <p className="muted">{tr("It is sent, and numbered, as soon as the connection is back. The till keeps selling meanwhile.")}</p>}
           {note && <Alert tone={note.tone}>{isolate(note.text)}</Alert>}
+          {doubt && <DidItPrint onAnswer={(printed) => void settleDoubt(printed)} />}
           {!kept && !!saleId && !!limits && (
             <Suspense fallback={<ListSkeleton rows={1} />}>
               <ReceiptMore session={session} sale={sale} limits={limits} reasons={reasons} offline={offline} />
@@ -751,5 +783,20 @@ export function ReceiptDialog({
         />
       )}
     </>
+  );
+}
+
+/** "Did it print?" for a receipt whose write to the printer broke off: only the person at the till can see. */
+export function DidItPrint({ onAnswer }: { onAnswer: (printed: boolean) => void }) {
+  return (
+    <Alert tone="warning">
+      <p>{tr("The printer stopped while the receipt was being sent. Did the receipt come out whole?")}</p>
+      <div className="pos-edit-actions">
+        <Button variant="primary" onClick={() => onAnswer(true)}>
+          {tr("Yes, it printed")}
+        </Button>
+        <Button onClick={() => onAnswer(false)}>{tr("No, nothing usable")}</Button>
+      </div>
+    </Alert>
   );
 }
