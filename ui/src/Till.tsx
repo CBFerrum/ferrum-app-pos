@@ -10,7 +10,7 @@
 // recorded with a reason.
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { CloudOff, Lock, ScanBarcode, Store, WifiOff } from "lucide-react";
+import { Camera, CloudOff, Lock, ScanBarcode, Scale, Store, WifiOff } from "lucide-react";
 import { Component, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useNavigate } from "react-router";
 import { docPath, errorMessage, formatDecimal, formatMoment, newKey, shell, t as tr, isolate } from "@ferrum/client";
@@ -29,7 +29,9 @@ import { momentIn, notAvailable } from "./lib/pricing";
 import { tally } from "./lib/pay";
 import { addItem, adjustLine, carriesCard, invoiceBody, keptReceipt, offlineSale, parseScan, setQty, withMethodNames, type Buyer, type CartLine, type LineCards, type QueuedSale, type Tender, type Voided } from "./lib/pos";
 import { allows, asksFor, beyond, lineProblem, rightsOf, type Approval, type Ask, type Limits, type LineAsk } from "./lib/rights";
-import { dropHeld, HELD_PAGE, heldSales, holdSale } from "./lib/server";
+import { dropHeld, HELD_PAGE, heldSales, holdSale, registerDevices } from "./lib/server";
+import { paired, reachable } from "./devices/link";
+import { show } from "./lib/display";
 import { groupOf, tabsOf, under, type Group } from "./lib/groups";
 import { tilesOf } from "./lib/variants";
 import { VariantDialog } from "./Variants";
@@ -40,11 +42,12 @@ import { denominations } from "./lib/shift";
 // Returns need the server, and are not needed to sell: they load when first asked for.
 const ReturnDesk = lazy(() => import("./Returns"));
 const DevicesDialog = lazy(() => import("./Devices"));
+const CameraDialog = lazy(() => import("./Camera"));
 
 /** The return desk's dialog, drawn while its code loads: an overlay, so the till behind it does not move. */
-function ReturnsLoading({ onClose }: { onClose: () => void }) {
+function ReturnsLoading({ onClose, title = tr("Return goods") }: { onClose: () => void; title?: string }) {
   return (
-    <Dialog open wide onClose={onClose} title={tr("Return goods")}>
+    <Dialog open wide onClose={onClose} title={title}>
       <ListSkeleton rows={4} />
     </Dialog>
   );
@@ -82,7 +85,7 @@ function GroupPanel({ tab, children }: { tab: string | null; children: ReactNode
 /** Said when a sale that had a card on it comes back: the code was never kept. */
 const cardAgain = () => tr("This sale had a card on a line. The code was not kept: scan or type it again before paying.");
 
-type Dialog = null | "pay" | "held" | "returns" | "keys" | "pin" | "variant" | "devices";
+type Dialog = null | "pay" | "held" | "returns" | "keys" | "pin" | "variant" | "devices" | "camera";
 
 export interface TillProps {
   profile: Doc;
@@ -132,6 +135,10 @@ export function Till({ profile, session, modes, book, manager, limits: known, re
   const [held, setHeld] = useState<HeldSale[]>(() => loadHeld(owner));
   const [selected, setSelected] = useState<string | null>(restored?.lines.at(-1)?.key ?? null);
   const [editing, setEditing] = useState<string | null>(null);
+  // The register's devices (online; kept while offline): a scale paired on this computer weighs the selected line.
+  const devices = useQuery({ queryKey: ["pos-devices", str(profile.id)], queryFn: ({ signal }) => registerDevices(str(profile.id), signal), staleTime: 300_000, retry: false });
+  const scale = useMemo(() => (devices.data?.rows ?? []).find((d) => d.kind === "Scale" && reachable(str(d.route)) && paired(str(d.id))) ?? null, [devices.data]);
+  const [weighing, setWeighing] = useState(false);
   const [search, setSearch] = useState("");
   const [dialog, setDialog] = useState<Dialog>(null);
   // The template whose variants the chooser lists (its tile's name with it).
@@ -230,6 +237,10 @@ export function Till({ profile, session, modes, book, manager, limits: known, re
   const priced = useMemo(() => (calc.doc?.items as Doc[] | undefined) ?? [], [calc.doc]);
   const grand = num(calc.doc?.grand_total);
   const due = num(calc.doc?.rounded_total ?? calc.doc?.grand_total);
+  // The customer display follows the cart: names, quantities, amounts and the total, nothing about the customer.
+  useEffect(() => {
+    show(profileId, { lines: lines.map((l, i) => ({ name: l.item_name, qty: l.qty, amount: money(priced[i]?.amount ?? "") })), total: lines.length ? money(due) : "", done: null });
+  }, [profileId, lines, priced, due, money]);
   // A line that sells or tops up a card needs the card's code before the sale can be paid.
   const noCard = lines.find((l, i) => priced[i]?.item === l.item && str(priced[i].stored_value_kind) && !cards[l.key]?.code);
   const ready = lines.length > 0 && !calc.pending && !calc.error && !!calc.doc && !noCard;
@@ -359,9 +370,30 @@ export function Till({ profile, session, modes, book, manager, limits: known, re
   };
 
   // A scan: the price book answers at once; the server is asked when it does not know the code.
-  const onScan = async (e: FormEvent) => {
+  const onScan = (e: FormEvent) => {
     e.preventDefault();
-    const { qty, code: text } = parseScan(search);
+    void scanText(search);
+  };
+  // The selected line's quantity from the scale: a stable reading, or the cashier types it (the line says which).
+  const weigh = async () => {
+    const key = selected;
+    if (!scale || !key || weighing) return;
+    setWeighing(true);
+    try {
+      const { readScale } = await import("./devices/scale");
+      const r = await readScale(scale);
+      setLines((ls) => ls.map((l) => (l.key === key ? { ...l, qty: Number(r.weight), weight: "Scale" } : l)));
+    } catch {
+      setLines((ls) => ls.map((l) => (l.key === key ? { ...l, weight: "Typed" } : l)));
+      setEditing(key);
+      toast(tr("The scale did not settle: type the weight on the line."), "error");
+    } finally {
+      setWeighing(false);
+    }
+  };
+  // What the scan box, or the camera, read.
+  const scanText = async (raw: string) => {
+    const { qty, code: text } = parseScan(raw);
     if (!text) return;
     const hit = book ? scanBook(book, text) : null;
     if (hit) {
@@ -731,6 +763,14 @@ export function Till({ profile, session, modes, book, manager, limits: known, re
           <Button type="submit" className="pos-btn">
             {tr("Add")}
           </Button>
+          <Button className="pos-btn" aria-label={tr("Scan with the camera")} title={tr("Scan with the camera")} onClick={() => setDialog("camera")}>
+            <Camera className="size-4" aria-hidden="true" />
+          </Button>
+          {scale && (
+            <Button className="pos-btn" loading={weighing} disabled={!selected} title={tr("Weigh the selected line on the scale")} onClick={() => void weigh()}>
+              <Scale className="size-4" aria-hidden="true" /> {tr("Weigh")}
+            </Button>
+          )}
         </form>
         {outbox.queued.length > 0 && <OutboxBar queued={outbox.queued} mine={outbox.mine} signedOut={outbox.signedOut} onSend={() => void outbox.flush()} onRetry={outbox.retry} onDiscard={outbox.discard} />}
         {tabs.length > 1 && (
@@ -929,8 +969,19 @@ export function Till({ profile, session, modes, book, manager, limits: known, re
         </Guard>
       )}
       {dialog === "pin" && <SetPinDialog profile={profileId} offline={away || serverDown()} onClose={() => setDialog(null)} />}
+      {dialog === "camera" && (
+        <Suspense fallback={<ReturnsLoading title={tr("Scan with the camera")} onClose={() => setDialog(null)} />}>
+          <CameraDialog
+            onClose={() => setDialog(null)}
+            onCode={(code) => {
+              setDialog(null);
+              void scanText(code);
+            }}
+          />
+        </Suspense>
+      )}
       {dialog === "devices" && (
-        <Suspense fallback={null}>
+        <Suspense fallback={<ReturnsLoading title={tr("Devices of this register")} onClose={() => setDialog(null)} />}>
           <DevicesDialog profile={profileId} session={session.id} limits={limits} reasons={reasons} offline={away || serverDown()} onClose={() => setDialog(null)} />
         </Suspense>
       )}

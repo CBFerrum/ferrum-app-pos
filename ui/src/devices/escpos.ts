@@ -113,9 +113,9 @@ export const canvasRaster: Raster = (text, { width, center, bold }) => {
   canvas.width = width;
   canvas.height = height;
   const g = canvas.getContext("2d")!;
-  g.fillStyle = "#fff";
+  g.fillStyle = "#fff"; // ui-lint-allow raw-color: paper, not interface: the printer prints black dots on white
   g.fillRect(0, 0, width, height);
-  g.fillStyle = "#000";
+  g.fillStyle = "#000"; // ui-lint-allow raw-color: paper, not interface: the printer prints black dots on white
   g.font = `${bold ? "bold " : ""}20px system-ui, sans-serif`;
   g.textBaseline = "middle";
   g.direction = /[֐-ࣿ]/.test(text) ? "rtl" : "ltr";

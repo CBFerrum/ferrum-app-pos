@@ -17,6 +17,7 @@ import { CardLine } from "./Card";
 import { DidItPrint, PayDialog, ReceiptDialog } from "./Pay";
 import DevicesDialog from "./Devices";
 import { inDoubt } from "./Doubt";
+import { CustomerDisplay } from "./Display";
 import ReceiptMore from "./ReceiptMore";
 import ReturnDesk, { dayOf, Sale, when } from "./Returns";
 import Unreceipted from "./Unreceipted";
@@ -719,5 +720,16 @@ describe("receipt printers", () => {
   it("devices: a register without devices says how receipts print", () => {
     const html = draw(<DevicesDialog profile="p1" session="s1" limits={UNLIMITED} offline={false} onClose={() => {}} />, (qc) => qc.setQueryData(["pos-devices", "p1"], { rows: [] }));
     expect(html).toContain("This register has no devices");
+  });
+});
+
+describe("customer display", () => {
+  it("shows the lines and total, then thank you and the change", () => {
+    const cart = draw(<CustomerDisplay shown={{ lines: [{ name: "Widget", qty: 2, amount: "264.00" }], total: "264.00" }} />);
+    expect(cart).toContain("Widget");
+    expect(cart).toContain("264.00");
+    const done = draw(<CustomerDisplay shown={{ lines: [], total: "", done: { change: "36.00" } }} />);
+    expect(done).toContain("Thank you");
+    expect(done).toContain("36.00");
   });
 });

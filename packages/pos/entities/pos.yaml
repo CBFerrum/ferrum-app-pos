@@ -285,6 +285,7 @@
        description: "Returns: the state the goods come back in, which says the warehouse they go to and the restocking fee"}
     - {name: original_line, type: data, label: Returned Line, description: "Returns: id of the sold line (found automatically when the item appears once on the original)"}
     - {name: note, type: data, max_length: 200, label: Line Note, description: "What the cashier wrote on the line (a gift, a promised repair); printed under it on the receipt"}
+    - {name: weight_source, type: select, options: [Scale, Typed], label: Weighed, description: "The quantity is a weight: read from the register's scale, or typed when the scale did not settle"}
     - {name: item_tax_rates, type: json, read_only: true}
     - {name: promotion_percent, type: data, hidden: true, label: Promotions' Share,
        description: "The exact share of the line's amount promotions take off (after its own discount), kept as text so a return gives back the same share"}

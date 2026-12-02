@@ -1177,3 +1177,20 @@ li.pos-tile {
 .pos-refund-in .pos-card .input {
   width: 100%;
 }
+
+/* ── customer display (a second screen) ── */
+.pos-display {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  max-width: 48rem;
+  margin: 0 auto;
+  padding: 2rem 1rem;
+  font-size: 1.5rem;
+}
+
+.pos-camera {
+  width: 100%;
+  max-height: 60vh;
+  background: var(--foreground);
+}

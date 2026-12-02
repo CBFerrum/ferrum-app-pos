@@ -23,6 +23,7 @@ import { cardBalance, paper, printReceipt, registerDevices, voidSale } from "./l
 import { allows, type Limits } from "./lib/rights";
 import { cardProblem, codeOk, lastFour, type CardBalance } from "./lib/stored";
 import { printHtml } from "./print";
+import { show } from "./lib/display";
 
 interface Method {
   id: string;
@@ -643,6 +644,8 @@ export function ReceiptDialog({
   const [attempt, setAttempt] = useState(0);
   const [doubt, setDoubt] = useState<string | null>(null);
   const qc = useQueryClient();
+  // The customer display: paid, the change, thank you.
+  useEffect(() => show(str(profile.id), { lines: [], total: "", done: { change: change > 0 ? money(change) : "" } }), [profile.id, change, money]);
   const voidable = !kept && !sale.is_return && !sale.exchange && !!sale.id && !!limits && voidReasons.length > 0;
   const voidIt = async (approval: string | undefined, reason: string | undefined) => {
     setAsking(false);
