@@ -16,7 +16,7 @@ vi.mock("./offline", async (actual) => ({
 
 import { approvalProblem } from "./approval";
 import { parseLimits } from "./rights";
-import { approve, cardBalance, dropHeld, exchange, handBack, heldSales, holdSale, madeCode, paper, paperOf, printReceipt, reprint, returnPlan, reviewDifference, sendReceipt, setPin, takeOver, voidSale } from "./server";
+import { approve, cardBalance, dropHeld, exchange, handBack, heldSales, holdSale, madeCode, paper, paperOf, paperLines, printReceipt, settleReceipt, reprint, returnPlan, reviewDifference, sendReceipt, setPin, takeOver, voidSale } from "./server";
 import { cardProblem } from "./stored";
 import { makeCode } from "../Card";
 
@@ -164,6 +164,20 @@ describe("what the receipts, the refund plan and the papers take and answer (rea
     answer("<div>RECEIPT</div>");
     expect(await paper("ev 1")).toBe("<div>RECEIPT</div>");
     expect(last()).toEqual({ path: "/api/app/pos/paper/ev%201", o: { accept: "text/html" } });
+    // To a printer: a new key for each press (a replay under the sale's key could name an original since given back).
+    answer({ event: "ev-2", kind: "Original", state: "Issued", drawer: true });
+    await printReceipt("sess-1", "sale-2", "dev-1");
+    const first = last().o as { body: unknown; idempotencyKey: string };
+    await printReceipt("sess-1", "sale-2", "dev-1");
+    const second = last().o as { idempotencyKey: string };
+    expect(first.body).toEqual({ sale: "sale-2", device: "dev-1" });
+    expect(first.idempotencyKey.startsWith("print:") || first.idempotencyKey === second.idempotencyKey).toBe(false);
+    answer("[[b]]Total 1\n[[cut]]");
+    await paperLines("ev-2");
+    expect(last()).toEqual({ path: "/api/app/pos/paper/ev-2", o: { query: { format: "text" }, accept: "text/plain" } });
+    answer({ state: "Not Printed", original: true });
+    await settleReceipt("ev-2", "not_sent");
+    expect(last()).toEqual({ path: "/api/v1/PosReceiptEvent/ev-2/actions/settle", o: { method: "POST", body: { outcome: "not_sent" }, idempotencyKey: "settle:ev-2:not_sent" } });
   });
 
   it("asks for a copy or a gift receipt with the reason and approval it was given, a new key for each press", async () => {

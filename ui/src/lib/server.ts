@@ -105,12 +105,51 @@ export interface ReceiptEvent {
   event: string;
   kind: string;
   copy_no?: number | null;
+  /** The original's: Printed (through the dialog, or by a fiscal device), or Issued to a printer until the till settles it. */
+  state?: string;
+  /** The original's: the printer's drawer opens with it (a sale paid in cash, a printer with a drawer). */
+  drawer?: boolean;
 }
 
-/** The `print_receipt` action of the cashier's open session: the sale's first receipt, once (an event of kind `Original`). The key is the
- *  sale's own, so a press whose answer was lost is answered with the same event; a second ask is refused ("ask for a copy"). */
-export const printReceipt = (session: string, sale: string) =>
-  till<ReceiptEvent>(docPath("PosOpeningEntry", session, "actions", "print_receipt"), { method: "POST", body: { sale }, idempotencyKey: `print:${sale}` });
+/** The `print_receipt` action of the cashier's open session: the sale's first receipt, once (an event of kind `Original`), through the
+ *  dialog or to one of the register's printers (`device`). Through the dialog the key is the sale's own, so a press whose answer was
+ *  lost is answered with the same event; a second ask is refused ("ask for a copy"). To a printer each press is a new ask: an answer
+ *  replayed under the sale's key would name an original since given back, and the till would print it unrecorded; a lost answer
+ *  leaves the original Issued, in Receipts in doubt. */
+export const printReceipt = (session: string, sale: string, device?: string) =>
+  till<ReceiptEvent>(docPath("PosOpeningEntry", session, "actions", "print_receipt"), {
+    method: "POST",
+    body: { sale, ...(device ? { device } : {}) },
+    idempotencyKey: device ? newKey() : `print:${sale}`,
+  });
+
+/** `GET /paper/{event}?format=text`: the original's lines for a receipt printer, with their markers (`devices/escpos.ts`). */
+export const paperLines = (event: string) => till<string>(`/api/app/pos/paper/${encodeURIComponent(event)}`, { query: { format: "text" }, accept: "text/plain" });
+
+/** What came out of a printer for an original issued to it (`pos.pos_receipt_event.settle`): printed; never sent or not printed (the sale
+ *  gets its original back); unknown (a person says later). Once per outcome: the key is the event's and the outcome's. */
+export type Settled = "printed" | "not_sent" | "unknown" | "not_printed";
+export const settleReceipt = (event: string, outcome: Settled) =>
+  till<{ state: string; original: boolean }>(docPath("PosReceiptEvent", event, "actions", "settle"), { method: "POST", body: { outcome }, idempotencyKey: `settle:${event}:${outcome}` });
+
+/** The register's devices (printers, scales, displays) this person may read, not disabled. */
+export const registerDevices = (profile: string, signal?: AbortSignal) =>
+  till<{ rows: Doc[] }>(docPath("PosDevice"), {
+    query: { filters: JSON.stringify({ profile, disabled: false }), fields: "id,device_name,kind,route,baud,columns,code_page,cash_drawer,scale_request,scale_pattern,scale_unit", limit: 50 },
+    signal,
+  });
+
+/** Originals issued to a printer and never settled, or settled as unknown, at this register (`Receipts in doubt`), oldest first. */
+export const doubtfulReceipts = (profile: string, signal?: AbortSignal) =>
+  till<{ rows: Doc[] }>(docPath("PosReceiptEvent"), {
+    query: { filters: JSON.stringify([["kind", "=", "Original"], ["state", "in", ["Issued", "Unknown"]], ["device.profile", "=", profile]]), fields: "id,pos_invoice,state,cashier,printed_at,device", limit: 200, sort: "printed_at asc", titles: true },
+    signal,
+  });
+
+/** The `open_drawer` action of the cashier's open session: a No Sale, with a reason where the business has them and another person's
+ *  approval when it is beyond the cashier's limits. A new key per press; `kick` says the till may open the drawer. */
+export const openDrawer = (session: string, ask: { reason?: string; approval?: string; device?: string }) =>
+  till<{ event: string; kick: boolean }>(docPath("PosOpeningEntry", session, "actions", "open_drawer"), { method: "POST", body: ask, idempotencyKey: newKey() });
 
 /** `GET /paper/{event}`: the page of a receipt event (the first receipt, a copy marked COPY n, a gift receipt) as the server's templates
  *  render it, for the person who asked for it or someone who may read the event. */

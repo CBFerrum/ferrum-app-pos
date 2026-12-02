@@ -81,6 +81,10 @@ mountApp({
         // Counting the drawer and closing the shift: online, so it loads when asked for.
         { path: "shift", lazy: () => import("./Shift").then((m) => ({ Component: () => <Page><m.default /></Page> })) },
         // The reviewer's list of sales made offline that the register priced to another total: online, a manager's.
+        // The customer display, in a window on a second screen: it follows this computer's till.
+        { path: "display/:profile", lazy: () => import("./Display").then((m) => ({ Component: () => <Page><m.default /></Page> })) },
+        // Originals a printer may or may not have printed: a person says which (online).
+        { path: "doubt", lazy: () => import("./Doubt").then((m) => ({ Component: () => <Page><m.default /></Page> })) },
         { path: "differences", lazy: () => import("./Differences").then((m) => ({ Component: () => <Page><m.default /></Page> })) },
         {
           element: <RequireAuth />,

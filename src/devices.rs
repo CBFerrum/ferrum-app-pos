@@ -65,9 +65,9 @@ pub(crate) fn cash_taken(sale: &Doc) -> bool {
     rows(sale, "payments").iter().any(|p| s(p, "mode_type") == Some("Cash") && d(p, "amount") > Decimal::ZERO)
 }
 
-/// Records that the drawer opens for `sale`, paid in cash, through printer `device`, as its original `event` is issued:
-/// once per sale (the sale's row is held). Answers whether it opens now.
-pub(crate) async fn opened_for_sale(hc: &mut HookCtx<'_>, sale: &Doc, session: Uuid, device: Uuid, event: &Value) -> Result<bool> {
+/// Records that the drawer opens for `sale`, paid in cash, through printer `device`, as its original `event` is issued, or
+/// (no device, no event) as a sale made offline arrives: once per sale (the sale's row is held). Answers whether it opens now.
+pub(crate) async fn opened_for_sale(hc: &mut HookCtx<'_>, sale: &Doc, session: Uuid, device: Option<Uuid>, event: &Value) -> Result<bool> {
     let sid = id(sale, "id").ok_or_else(|| Error::internal("a sale without an id"))?;
     let before: Option<Uuid> = sqlx::query_scalar("select id from e_pos_drawer_event where tenant_id = $1 and pos_invoice = $2 and kind = 'Sale'")
         .bind(hc.ctx.tenant)

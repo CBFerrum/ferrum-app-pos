@@ -14,7 +14,10 @@ import { CartLines, SaleDiscount, Totals } from "./Cart";
 import { HeldDialog, KeysDialog } from "./Held";
 import { AskDialog, SetPinDialog } from "./Approval";
 import { CardLine } from "./Card";
-import { PayDialog, ReceiptDialog } from "./Pay";
+import { DidItPrint, PayDialog, ReceiptDialog } from "./Pay";
+import DevicesDialog from "./Devices";
+import { inDoubt } from "./Doubt";
+import { CustomerDisplay } from "./Display";
 import ReceiptMore from "./ReceiptMore";
 import ReturnDesk, { dayOf, Sale, when } from "./Returns";
 import Unreceipted from "./Unreceipted";
@@ -693,5 +696,40 @@ describe("a sale's day and time", () => {
     } finally {
       setTimeZone(undefined);
     }
+  });
+});
+
+describe("receipt printers", () => {
+  it("print_unknown_asks_person: the dialog asks whether a broken-off receipt came out", () => {
+    const html = draw(<DidItPrint onAnswer={() => {}} />);
+    expect(html).toContain("Did the receipt come out whole?");
+    expect(html).toContain("Yes, it printed");
+    expect(html).toContain("No, nothing usable");
+  });
+
+  it("receipts in doubt: unknown at once, issued only after two minutes", () => {
+    const now = Date.parse("2026-12-01T10:05:00Z");
+    const rows = [
+      { id: "a", state: "Issued", printed_at: "2026-12-01T10:04:00Z" },
+      { id: "b", state: "Issued", printed_at: "2026-12-01T10:02:59Z" },
+      { id: "c", state: "Unknown", printed_at: "2026-12-01T10:04:59Z" },
+    ];
+    expect(inDoubt(rows, now).map((r) => r.id)).toEqual(["b", "c"]);
+  });
+
+  it("devices: a register without devices says how receipts print", () => {
+    const html = draw(<DevicesDialog profile="p1" session="s1" limits={UNLIMITED} offline={false} onClose={() => {}} />, (qc) => qc.setQueryData(["pos-devices", "p1"], { rows: [] }));
+    expect(html).toContain("This register has no devices");
+  });
+});
+
+describe("customer display", () => {
+  it("shows the lines and total, then thank you and the change", () => {
+    const cart = draw(<CustomerDisplay shown={{ lines: [{ name: "Widget", qty: 2, amount: "264.00" }], total: "264.00" }} />);
+    expect(cart).toContain("Widget");
+    expect(cart).toContain("264.00");
+    const done = draw(<CustomerDisplay shown={{ lines: [], total: "", done: { change: "36.00" } }} />);
+    expect(done).toContain("Thank you");
+    expect(done).toContain("36.00");
   });
 });

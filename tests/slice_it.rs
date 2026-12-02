@@ -1196,6 +1196,22 @@ async fn scenario() {
     let r = print(&cashier, till, &on_device, Some(printer)).await.expect("printed by the device");
     assert_eq!(r["state"], json!("Printed"), "fiscal_blocks_issue_until_set: printed by the device: {r}");
     t.k.update(&a, "PosProfile", bench, obj(json!({"fiscal_operation": null})), None).await.expect("no fiscal device");
+
+    // offline_cash_sale_records_its_drawer: a sale made offline and paid in cash opened the drawer before the till could ask:
+    // recorded once as it arrives, with no printer named; offline by card, nothing.
+    let mut off = at_bench(json!([pay(&cash, "132")]));
+    off["sold_offline"] = json!(true);
+    let off = t.sell(&cashier, off).await;
+    let opened = t.drawers(&off["id"]).await;
+    assert_eq!(
+        opened.iter().map(|d| (d["kind"].clone(), d["device"].clone(), d["cashier"].clone())).collect::<Vec<_>>(),
+        vec![(json!("Sale"), Value::Null, json!("cashier@shop.test"))],
+        "offline_cash_sale_records_its_drawer: {opened:?}"
+    );
+    let mut by_card = at_bench(json!([pay(&card, "132")]));
+    by_card["sold_offline"] = json!(true);
+    let by_card = t.sell(&cashier, by_card).await;
+    assert!(t.drawers(&by_card["id"]).await.is_empty(), "offline_cash_sale_records_its_drawer: by card, no drawer");
 }
 
 async fn plan_for(t: &T, who: &Ctx, profile: Uuid, sale: Uuid, line: &Value) -> Value {

@@ -17,6 +17,8 @@ export interface CartLine {
   /** Price the cashier typed; left out, the price list decides. */
   price?: string;
   note?: string;
+  /** The quantity is a weight: read from the register's scale, or typed when the scale did not settle. */
+  weight?: "Scale" | "Typed";
 }
 
 /** Adds `qty` of an item: onto its existing line, or as a new line at the end. */
@@ -164,6 +166,7 @@ export function invoiceBody(o: {
       ...(l.discount ? { discount_percent: l.discount } : {}),
       ...(l.price ? { manual_rate: l.price } : {}),
       ...(l.note ? { note: l.note } : {}),
+      ...(l.weight ? { weight_source: l.weight } : {}),
       ...(o.cards?.[l.key]?.code ? { stored_value_code: o.cards[l.key].code, ...(o.cards[l.key].pin ? { stored_value_pin: o.cards[l.key].pin } : {}) } : {}),
     })),
     payments: paymentRows(o.tenders),
