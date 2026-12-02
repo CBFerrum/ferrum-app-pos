@@ -167,6 +167,8 @@
         effect: transactional_action
         completion: "A POS Approval exists for one act on one sale in this session, usable once before it lapses"
         returns: {type: object, properties: {approval: {type: string, format: uuid, x-ferrum-link: PosApproval}, approver: {type: string}, action: {type: string}}}
+        # The approver's address is personal data the gate's kept receipt (no record id: erasure cannot find it) must not hold.
+        answer_once: {fields: [approver], then: "The approval itself names who approved it"}
     - name: take_over
       label: Serve at This Till
       permission: write
@@ -181,6 +183,7 @@
         effect: transactional_action
         completion: "The session names who serves at its till now: its sales made online are theirs (Served By), held to the narrower of their limits and the cashier's"
         returns: {type: object, properties: {operator: {type: string}, since: {type: string, format: date-time}}}
+        answer_once: {fields: [operator], then: "The session names who serves at its till"}
     - name: hand_back
       label: Hand Back the Till
       permission: write

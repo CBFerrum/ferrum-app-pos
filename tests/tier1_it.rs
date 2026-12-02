@@ -401,6 +401,13 @@ async fn scenario() {
     let repeat = repeat.expect("approve_repeat_answers_the_same_approval: answered");
     assert!(repeat.repeated && repeat.result["approval"] == json!(approval), "approve_repeat_answers_the_same_approval: {repeat:?}");
     assert_eq!(t.approvals_for(&w1).await, 1, "approve_repeat_answers_the_same_approval: one row");
+    // receipt_keeps_no_address: the gate's kept receipt holds no one's e-mail (it names no record erasure would find).
+    let kept: Vec<String> = {
+        let mut tx = t.k.db.tenant_tx(tenant).await.unwrap();
+        sqlx::query_scalar("select result::text from logic_effect where tenant_id = $1 and effect_key = 'a-1'").bind(tenant).fetch_all(&mut *tx).await.unwrap()
+    };
+    assert!(kept.len() == 1 && !kept[0].contains('@'), "receipt_keeps_no_address: {kept:?}");
+    assert!(repeat.result.get("approver").is_none(), "receipt_keeps_no_address: a repeat is not told the approver: {repeat:?}");
 
     // approve_wrong_pin_is_counted_and_leaves_nothing: refused and counted, whatever becomes of the action; no approval and no
     // receipt are kept, so the same key may try again, and with the right PIN it is done.
