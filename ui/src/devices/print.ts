@@ -20,10 +20,10 @@ async function bytesOf(device: Doc, lines: Line[], kick: string | null): Promise
 
 const write = (device: Doc, bytes: Uint8Array) => send(String(device.id), device.route as Route, num(device.baud), bytes);
 
-/** The sale's original to `device`; `attempt` counts the originals given back in this dialog. */
-export const toPrinter = (session: string, sale: string, device: Doc, attempt: number): Promise<Printed> =>
+/** The sale's original to `device`. */
+export const toPrinter = (session: string, sale: string, device: Doc): Promise<Printed> =>
   printOriginal(device, {
-    issue: (d) => printReceipt(session, sale, d, attempt),
+    issue: (d) => printReceipt(session, sale, d),
     lines: paperLines,
     encode: (text, kick) => bytesOf(device, parseLines(text), kick),
     send: (bytes) => write(device, bytes),

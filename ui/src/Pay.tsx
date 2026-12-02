@@ -640,8 +640,7 @@ export function ReceiptDialog({
   // The first receipt's event, once the server gave it: a second press fetches its page only.
   const [event, setEvent] = useState<string | null>(null);
   const [note, setNote] = useState<{ tone: "warning" | "error" | "success"; text: string } | null>(null);
-  // A receipt printer's: originals given back in this dialog (each next press is a new ask), and one whose write broke off.
-  const [attempt, setAttempt] = useState(0);
+  // A receipt printer's original whose write broke off: the person says whether it came out.
   const [doubt, setDoubt] = useState<string | null>(null);
   const qc = useQueryClient();
   // The customer display: paid, the change, thank you.
@@ -674,12 +673,10 @@ export function ReceiptDialog({
       const drivers = devices.length ? await import("./devices/print") : null;
       const printer = drivers?.printerOf(devices);
       if (drivers && printer) {
-        const done = await drivers.toPrinter(session, saleId, printer, attempt);
+        const done = await drivers.toPrinter(session, saleId, printer);
         if (done.outcome === "printed") setNote({ tone: "success", text: tr("Printed. Another is a copy, marked as one.") });
-        else if (done.outcome === "not_sent") {
-          setAttempt((n) => n + 1);
-          setNote({ tone: "warning", text: tr("The printer could not be reached, so nothing was printed. Check that it is on and plugged in, then press again.") });
-        } else setDoubt(done.event);
+        else if (done.outcome === "not_sent") setNote({ tone: "warning", text: tr("The printer could not be reached, so nothing was printed. Check that it is on and plugged in, then press again.") });
+        else setDoubt(done.event);
         return;
       }
       const ev = event ?? (await printReceipt(session, saleId)).event;
@@ -699,10 +696,7 @@ export function ReceiptDialog({
       await (await import("./devices/print")).answer(doubt!, printed);
       setDoubt(null);
       if (printed) setNote({ tone: "success", text: tr("Printed. Another is a copy, marked as one.") });
-      else {
-        setAttempt((n) => n + 1);
-        setNote({ tone: "warning", text: tr("Not printed: press Print receipt again for the original.") });
-      }
+      else setNote({ tone: "warning", text: tr("Not printed: press Print receipt again for the original.") });
     } catch (e) {
       setNote({ tone: "error", text: errorMessage(e) });
     }

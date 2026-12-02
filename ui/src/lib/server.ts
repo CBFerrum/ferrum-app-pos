@@ -112,14 +112,15 @@ export interface ReceiptEvent {
 }
 
 /** The `print_receipt` action of the cashier's open session: the sale's first receipt, once (an event of kind `Original`), through the
- *  dialog or to one of the register's printers (`device`). The key is the sale's own, so a press whose answer was lost is answered with
- *  the same event; a second ask is refused ("ask for a copy"). `attempt` counts the originals given back in this dialog (never sent, or
- *  not printed): each next try is a new ask. */
-export const printReceipt = (session: string, sale: string, device?: string, attempt = 0) =>
+ *  dialog or to one of the register's printers (`device`). Through the dialog the key is the sale's own, so a press whose answer was
+ *  lost is answered with the same event; a second ask is refused ("ask for a copy"). To a printer each press is a new ask: an answer
+ *  replayed under the sale's key would name an original since given back, and the till would print it unrecorded; a lost answer
+ *  leaves the original Issued, in Receipts in doubt. */
+export const printReceipt = (session: string, sale: string, device?: string) =>
   till<ReceiptEvent>(docPath("PosOpeningEntry", session, "actions", "print_receipt"), {
     method: "POST",
     body: { sale, ...(device ? { device } : {}) },
-    idempotencyKey: attempt ? `print:${sale}:${attempt}` : `print:${sale}`,
+    idempotencyKey: device ? newKey() : `print:${sale}`,
   });
 
 /** `GET /paper/{event}?format=text`: the original's lines for a receipt printer, with their markers (`devices/escpos.ts`). */
