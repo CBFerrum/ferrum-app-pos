@@ -338,3 +338,6 @@ messages:
           body: "<p>Thank you for shopping with {{ values.company }}.</p><table>{% for l in doc['items'] %}<tr><td>{{ l.item_name }} × {{ l.qty }}</td><td align=\"right\">{{ l.amount }}</td></tr>{% endfor %}</table><p>Tax {{ doc.total_taxes|amount(values.currency) }} · Total <b>{{ doc.rounded_total|amount(values.currency) }}</b> · Paid {{ doc.paid_amount|amount(values.currency) }}</p><p>Receipt {{ doc.number }} of {{ doc.posting_date }}.</p>"
         text:
           text: "{{ values.company }}: receipt {{ doc.number }}, total {{ doc.rounded_total|amount(values.currency) }} (tax {{ doc.total_taxes|amount(values.currency) }}), {{ doc.posting_date }}. Thank you."
+
+# Its own tables (sql/001_loyalty.sql): staff PIN hashes and the tills' signed snapshots; neither holds money (AG-4).
+plain_tables: [pos_staff_pin, pos_snapshot]
