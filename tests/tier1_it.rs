@@ -1034,7 +1034,17 @@ async fn scenario() {
     let first = t.k.invoke(&manager, via("serve-1")).await.expect("take_over_twice_is_one: first");
     let since = t.k.get(&a, "PosOpeningEntry", desk, false).await.unwrap()["operator_since"].clone();
     let again = t.k.invoke(&manager, via("serve-1")).await.expect("take_over_twice_is_one: again");
-    assert!(!first.repeated && again.repeated && again.result == first.result, "take_over_twice_is_one: {again:?}");
+    // The repeat is the first answer without the operator's address, which the kept receipt does not hold (pos-receipt-pd:
+    // "a gate receipt must not keep personal data the erasure cannot reach").
+    assert!(
+        !first.repeated
+            && again.repeated
+            && again.result["since"] == first.result["since"]
+            && again.result.get("operator").is_none()
+            && again.answered_once.is_some(),
+        "take_over_twice_is_one: {again:?}"
+    );
+    assert_eq!(first.result["operator"], json!("colleague@shop.test"), "take_over_twice_is_one: the first answer names who serves");
     assert_eq!(
         (t.serving(desk).await, t.k.get(&a, "PosOpeningEntry", desk, false).await.unwrap()["operator_since"].clone()),
         (json!("colleague@shop.test"), since),
