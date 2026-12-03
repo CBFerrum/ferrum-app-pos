@@ -220,7 +220,7 @@ async fn send_to_gateway(hc: &mut HookCtx<'_>, event: &Doc, params: &Value) -> R
         return Err(Error::Forbidden("a receipt goes to the printer from the till that issued it or by a manager".into()));
     }
     let hex = text(params, "hex").unwrap_or_default().trim().to_ascii_lowercase();
-    if hex.is_empty() || hex.len() % 2 != 0 || hex.len() > MAX_HEX || !hex.bytes().all(|c| c.is_ascii_hexdigit()) {
+    if hex.is_empty() || !hex.len().is_multiple_of(2) || hex.len() > MAX_HEX || !hex.bytes().all(|c| c.is_ascii_hexdigit()) {
         return Err(Error::field("hex", "is the printer's bytes as hex: two digits a byte, at most 64 KB"));
     }
     let eid = id(event, "id").ok_or_else(|| Error::internal("an event without an id"))?;

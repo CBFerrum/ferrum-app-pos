@@ -58,9 +58,9 @@ impl T {
     async fn act(&self, ctx: &Ctx, entity: &str, id: Uuid, action: &str, params: Value) -> Result<Value, Error> {
         self.k.run_action(ctx, entity, id, action, params).await
     }
-    async fn sql_i64(&self, q: &str, a: &str) -> i64 {
+    async fn sql_i64(&self, q: &'static str, a: &str) -> i64 {
         let mut tx = self.k.db.tenant_tx(self.tenant).await.unwrap();
-        sqlx::query_scalar(q).bind(self.tenant).bind(a).fetch_one(&mut *tx).await.unwrap()
+        sqlx::query_scalar(q).bind(self.tenant).bind(a.to_string()).fetch_one(&mut *tx).await.unwrap()
     }
     /// What the ledger tells its subscribers when a command moves, delivered to Point of Sale's sink as the outbox does.
     async fn heard(&self, id: i64, command: &str, state: &str, workflow: &str) {
