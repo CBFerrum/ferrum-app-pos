@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.23.0
+
+Needs the platform with dashboards (Studio, S8). The app now ships a dashboard, "Stores": number cards for sales, sales count and returns today, and charts of sales by store and register, by payment method and by hour, with store, register and period filters. It is shared with POS Manager; each person sees only the figures of what they may read. Package `pos` 0.1.3. No database change.
+
 ## 0.22.1
 
 The app now says what an agent's calls are (AG-4). A sale's grand total is declared as money (on submit, void and exchange; submitting a sale is marked as leaving the installation); cash movements and their totals are money too. Voiding a sale is destructive. Taking over and handing back a till, opening the drawer, sending a receipt, setting a PIN, resolving a stock shortfall, settling, reviewing a price difference, and changes to profiles, devices, limits, return policy, loyalty and approvals stay a person's decision. The tables `pos_staff_pin` and `pos_snapshot` are listed as plain. Package `pos` 0.1.2. No code or database change.
