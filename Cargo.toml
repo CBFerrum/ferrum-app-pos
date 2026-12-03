@@ -27,6 +27,8 @@ tracing = "0.1"
 uuid = { version = "1.10", features = ["v4", "v7", "serde"] }
 
 [dev-dependencies]
+# HR, whose packages the clock's connector package (pos_hr) depends on, and whose check-in operation it uses (tests only).
+ferrum-app-hr = { git = "https://github.com/CBFerrum/ferrum-app-hr", branch = "main" }
 # Studio, for the stores dashboard's test only (`tests/stores_it.rs`): the dashboard is data in the package, installed by Studio.
 ferrum-studio = { git = "https://github.com/CBFerrum/Ferrum", branch = "main" }
 tokio = { version = "1.45", features = ["rt-multi-thread", "macros", "sync", "time", "signal"] }

@@ -96,12 +96,14 @@ impl DocHook for PosProfileHook {
         if errors.is_empty() { Ok(()) } else { Err(Error::Validation(errors)) }
     }
 
-    /// `set_pin`: the caller sets their own till PIN (limits.rs).
-    async fn action(&self, hc: &mut HookCtx<'_>, name: &str, _doc: &Doc, params: &Value) -> Result<Option<Value>> {
-        if name != "set_pin" {
-            return Ok(None);
+    /// `set_pin`: the caller sets their own till PIN (limits.rs). `clock`: the caller's own check-in in HR, where the
+    /// connector with HR is installed (clock.rs).
+    async fn action(&self, hc: &mut HookCtx<'_>, name: &str, doc: &Doc, params: &Value) -> Result<Option<Value>> {
+        match name {
+            "set_pin" => crate::limits::set_pin(hc, params).await.map(Some),
+            "clock" if hc.ctx.schema.packages.iter().any(|p| p == crate::clock::PACKAGE) => crate::clock::clock(hc, doc, params).await.map(Some),
+            _ => Ok(None),
         }
-        crate::limits::set_pin(hc, params).await.map(Some)
     }
 }
 

@@ -7,6 +7,7 @@
 //! instead of every receipt. Loyalty points are a ledger of their own (`LoyaltyPointEntry`).
 
 mod buyer;
+mod clock;
 mod closing;
 mod devices;
 pub use devices::GatewayReceipts;
@@ -199,7 +200,22 @@ include!(concat!(env!("OUT_DIR"), "/ui.rs"));
 /// This app's manifest (`app.yaml`).
 pub const MANIFEST: &str = include_str!("../app.yaml");
 
+/// The manifest of the connector app with HR (`connectors/hr/app.yaml`): its package is `pos_hr`, its code this crate's
+/// (`clock.rs`). It ships with Point of Sale; the app's own manifest does not list the package.
+pub const HR_CONNECTOR_MANIFEST: &str = include_str!("../connectors/hr/app.yaml");
+
 /// This app's metadata packages, embedded at build time.
 pub fn packages() -> std::result::Result<Vec<ferrum_meta::Package>, ferrum_meta::MetaError> {
     ferrum_meta::catalog::load_embedded(EMBEDDED)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_connector_with_hr_ships_its_own_package() {
+        assert!(super::HR_CONNECTOR_MANIFEST.contains("packages: [pos_hr]"), "{}", super::HR_CONNECTOR_MANIFEST);
+        assert!(super::MANIFEST.contains("packages: [pos]"), "the app's own manifest does not list the connector's package");
+        let names: Vec<String> = super::packages().unwrap().iter().map(|p| p.name().to_string()).collect();
+        assert!(names.contains(&"pos_hr".to_string()), "embedded with the app: {names:?}");
+    }
 }

@@ -46,6 +46,8 @@ async fn scenario() {
     ferrum_kernel::vault::open(&db, opener(&url), false).await.expect("the vault");
     let mut packages = ferrum_domain::packages().expect("platform packages");
     packages.extend(ferrum_app_erp::packages().expect("ERP's packages"));
+    // HR's packages: the till's connector with HR (pos_hr) depends on them.
+    packages.extend(ferrum_app_hr::packages().expect("HR's packages"));
     packages.extend(ferrum_app_pos::packages().expect("app packages"));
     let studio_pkgs = ferrum_studio::packages().expect("studio packages");
     packages.extend(studio_pkgs.clone());

@@ -14,7 +14,7 @@ import { Camera, CloudOff, Lock, ScanBarcode, Scale, Store, WifiOff } from "luci
 import { Component, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useNavigate } from "react-router";
 import { docPath, errorMessage, formatDecimal, formatMoment, newKey, shell, t as tr, isolate } from "@ferrum/client";
-import { Badge, Button, confirmDialog, Dialog, ListSkeleton, Menu, MenuItem, SaveStatus, Spinner, StatePanel, TabPanel, Tabs, toast, useDebounced, useShellTitle, placed } from "@ferrum/kit";
+import { Alert, Badge, Button, confirmDialog, Dialog, ListSkeleton, Menu, MenuItem, SaveStatus, Spinner, StatePanel, TabPanel, Tabs, toast, useDebounced, useShellTitle, placed } from "@ferrum/kit";
 import { Problem } from "./ui";
 import { LinkInput, type Doc } from "@ferrum/records";
 import { SetPinDialog, useAsk } from "./Approval";
@@ -29,7 +29,8 @@ import { momentIn, notAvailable } from "./lib/pricing";
 import { tally } from "./lib/pay";
 import { addItem, adjustLine, carriesCard, invoiceBody, keptReceipt, offlineSale, parseScan, setQty, withMethodNames, type Buyer, type CartLine, type LineCards, type QueuedSale, type Tender, type Voided } from "./lib/pos";
 import { allows, asksFor, beyond, lineProblem, rightsOf, type Approval, type Ask, type Limits, type LineAsk } from "./lib/rights";
-import { dropHeld, HELD_PAGE, heldSales, holdSale, registerDevices } from "./lib/server";
+import { clock, clockAvailable, dropHeld, HELD_PAGE, heldSales, holdSale, registerDevices, type ClockAnswer } from "./lib/server";
+import { clockItems, clockSaid, devicePosition, wantsPlace } from "./lib/clock";
 import { paired, reachable } from "./devices/link";
 import { show } from "./lib/display";
 import { groupOf, tabsOf, under, type Group } from "./lib/groups";
@@ -139,6 +140,22 @@ export function Till({ profile, session, modes, book, manager, limits: known, re
   const devices = useQuery({ queryKey: ["pos-devices", str(profile.id)], queryFn: ({ signal }) => registerDevices(str(profile.id), signal), staleTime: 300_000, retry: false });
   const scale = useMemo(() => (devices.data?.rows ?? []).find((d) => d.kind === "Scale" && reachable(str(d.route)) && paired(str(d.id))) ?? null, [devices.data]);
   const [weighing, setWeighing] = useState(false);
+  // Clock in and out (HR's check-in, where the connector with HR is installed): asked once when the till opens.
+  const clocking = useQuery({ queryKey: ["pos-clock"], queryFn: clockAvailable, staleTime: Infinity, retry: false });
+  const [clockNote, setClockNote] = useState<{ tone: "success" | "error"; text: string; place?: "IN" | "OUT" } | null>(null);
+  const press = async (logType: "IN" | "OUT", position?: { latitude: string; longitude: string; accuracy: string }) => {
+    try {
+      const done: ClockAnswer = await clock(profileId, logType, position);
+      setClockNote({ tone: "success", text: clockSaid(done) });
+    } catch (e) {
+      setClockNote({ tone: "error", text: errorMessage(e), ...(wantsPlace(e) && !position ? { place: logType } : {}) });
+    }
+  };
+  const sendPlace = async (logType: "IN" | "OUT") => {
+    const at = await devicePosition();
+    if (!at) setClockNote({ tone: "error", text: tr("This device gave no position") });
+    else await press(logType, at);
+  };
   const [search, setSearch] = useState("");
   const [dialog, setDialog] = useState<Dialog>(null);
   // The template whose variants the chooser lists (its tile's name with it).
@@ -717,6 +734,11 @@ export function Till({ profile, session, modes, book, manager, limits: known, re
             <>
               <MenuItem onSelect={() => (close(), shift("/shift"))}>{tr("Count the drawer and close the shift")}</MenuItem>
               <MenuItem onSelect={() => (close(), shift("/shift#cash"))}>{tr("Cash in or out")}</MenuItem>
+              {clockItems(clocking.data === true, !(away || serverDown())).map((c) => (
+                <MenuItem key={c.kind} refusal={c.refusal} onSelect={() => (close(), void press(c.kind))}>
+                  {c.label}
+                </MenuItem>
+              ))}
               {manager && <MenuItem onSelect={() => (close(), shift("/differences"))}>{tr("Price differences")}</MenuItem>}
               <MenuItem onSelect={() => (close(), setDialog("pin"))}>{tr("Set my PIN")}</MenuItem>
               <MenuItem onSelect={() => (close(), setDialog("devices"))}>{tr("Devices")}</MenuItem>
@@ -772,6 +794,16 @@ export function Till({ profile, session, modes, book, manager, limits: known, re
             </Button>
           )}
         </form>
+        {clockNote && (
+          <Alert tone={clockNote.tone}>
+            {isolate(clockNote.text)}
+            {clockNote.place && (
+              <Button className="pos-btn" onClick={() => void sendPlace(clockNote.place!)}>
+                {tr("Send this device's position")}
+              </Button>
+            )}
+          </Alert>
+        )}
         {outbox.queued.length > 0 && <OutboxBar queued={outbox.queued} mine={outbox.mine} signedOut={outbox.signedOut} onSend={() => void outbox.flush()} onRetry={outbox.retry} onDiscard={outbox.discard} />}
         {tabs.length > 1 && (
           <Tabs

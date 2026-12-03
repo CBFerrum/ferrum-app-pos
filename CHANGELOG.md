@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased (written, not yet built)
+
+- **Clock in and out at the till** (POS-CLOCK): the connector with HR (`connectors/hr`, package `pos_hr` 0.1.0) gives a
+  register the action `clock`; the Shift menu's Clock in and Clock out record the cashier's own check-in in HR
+  (`hr.employee_checkin.create`), made at the register, once per press. HR's refusals are shown in its words; one asking
+  for a place offers this device's position.
+
 ## 0.23.0
 
 Needs the platform with dashboards (Studio, S8). The app now ships a dashboard, "Stores": number cards for sales, sales count and returns today, and charts of sales by store and register, by payment method and by hour, with store, register and period filters. It is shared with POS Manager; each person sees only the figures of what they may read. Package `pos` 0.1.3. No database change.

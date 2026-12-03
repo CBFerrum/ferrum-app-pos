@@ -100,6 +100,8 @@ async fn scenario() {
     let mut packages = ferrum_domain::packages().expect("platform packages");
     packages.extend(ferrum_app_erp::packages().expect("ERP's packages"));
     packages.extend(ferrum_ops::packages().expect("Operations' packages"));
+    // HR's packages: the till's connector with HR (pos_hr) depends on them.
+    packages.extend(ferrum_app_hr::packages().expect("HR's packages"));
     packages.extend(ferrum_app_pos::packages().expect("app packages"));
     let catalog = Catalog::from_packages(packages).expect("catalog");
     let mut hooks = HookRegistry::default();

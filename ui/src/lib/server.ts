@@ -137,6 +137,27 @@ export const settleReceipt = (event: string, outcome: Settled) =>
 export const sendToGateway = (event: string, hex: string) =>
   till<{ command: string; state: string }>(docPath("PosReceiptEvent", event, "actions", "send_to_gateway"), { method: "POST", body: { hex }, idempotencyKey: `gateway:${event}` });
 
+/** `GET /clock`: whether the till draws Clock in and Clock out (the connector with HR is installed); false on any error. */
+export const clockAvailable = () =>
+  till<{ available: boolean }>("/api/app/pos/clock").then(
+    (r) => r.available === true,
+    () => false,
+  );
+
+/** The `clock` action of a register: the caller's own check-in in HR, made at this register, for the moment of the press. */
+export interface ClockAnswer {
+  checkin: string;
+  employee_name: string;
+  log_type: "IN" | "OUT";
+  log_time: string;
+}
+export const clock = (profile: string, logType: "IN" | "OUT", position?: { latitude: string; longitude: string; accuracy: string }) =>
+  till<ClockAnswer>(docPath("PosProfile", profile, "actions", "clock"), {
+    method: "POST",
+    body: { log_type: logType, at: new Date().toISOString(), ...position },
+    idempotencyKey: newKey(),
+  });
+
 /** The register's devices (printers, scales, displays) this person may read, not disabled. */
 export const registerDevices = (profile: string, signal?: AbortSignal) =>
   till<{ rows: Doc[] }>(docPath("PosDevice"), {

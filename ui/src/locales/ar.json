@@ -545,5 +545,12 @@
   "Choose an existing customer: this register does not make new ones.": "Choose an existing customer: this register does not make new ones.",
   "Choose a customer, or give the buyer's tax registration below and one is found or made.": "Choose a customer, or give the buyer's tax registration below and one is found or made.",
   "Offline, customers cannot be searched: the one already on this sale is kept, and another can be chosen once the connection is back.": "Offline, customers cannot be searched: the one already on this sale is kept, and another can be chosen once the connection is back.",
-  "This register has no customer of its own for a sale nobody is named on: choose the customer, or ask an administrator to set the register's customer.": "This register has no customer of its own for a sale nobody is named on: choose the customer, or ask an administrator to set the register's customer."
+  "This register has no customer of its own for a sale nobody is named on: choose the customer, or ask an administrator to set the register's customer.": "This register has no customer of its own for a sale nobody is named on: choose the customer, or ask an administrator to set the register's customer.",
+  "Clock in": "تسجيل الحضور",
+  "Clock out": "تسجيل الانصراف",
+  "Clocking needs a connection": "تسجيل الحضور يحتاج إلى اتصال",
+  "Clocked in at {time}": "سُجّل الحضور في {time}",
+  "Clocked out at {time}": "سُجّل الانصراف في {time}",
+  "Send this device's position": "أرسل موقع هذا الجهاز",
+  "This device gave no position": "لم يُعطِ هذا الجهاز موقعًا"
 }

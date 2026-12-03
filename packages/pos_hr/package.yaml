@@ -1,0 +1,27 @@
+package: pos_hr
+version: 0.1.0
+label: Point of Sale and HR
+description: The till's Clock in and Clock out, recorded by HR as the cashier's own check-in at the register.
+depends: [pos, hr]
+uses:
+  - {capability: hr.employee_checkin.create, version: "^0.14.1"}
+overlays:
+  - entity: PosProfile
+    ops:
+      - op: add_action
+        action:
+          name: clock
+          label: Clock In or Out
+          permission: read
+          hidden: true
+          params:
+            - {name: log_type, type: select, options: [IN, OUT], required: true, label: In or Out}
+            - {name: at, type: data, required: true, label: At, description: "The moment the button was pressed (RFC 3339), as the till's clock had it"}
+            - {name: latitude, type: data, label: Latitude, description: "The device's position, when the work location asks for a place"}
+            - {name: longitude, type: data, label: Longitude}
+            - {name: accuracy, type: data, label: Accuracy (metres)}
+          contract:
+            effect: transactional_action
+            completion: "HR holds the caller's own check-in for the moment given, with the register's name as where it was made; a repeat of the same press answers the first"
+            returns: {type: object, properties: {checkin: {type: string, format: uuid}, employee_name: {type: string}, log_type: {type: string}, log_time: {type: string}}}
+            agent: {money: false, destructive: false, decides: true}

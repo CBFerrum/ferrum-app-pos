@@ -29,6 +29,8 @@ impl Site for PosSite {
                 let event: Uuid = event.parse().map_err(|_| Error::NotFound("page".into()))?;
                 crate::receipt::paper(k, ctx, &req, event).await
             }
+            // Whether the till draws Clock in and Clock out: the connector with HR is installed.
+            ("GET", ["clock"]) => Ok(SiteResponse::json(200, &serde_json::json!({"available": ctx.schema.packages.iter().any(|p| p == "pos_hr")}))),
             ("GET", ["limits"]) => Ok(SiteResponse::json(200, &limits(k, ctx, &req).await?)),
             ("GET", ["returns"]) => Ok(SiteResponse::json(200, &returns::search(k, ctx, &req).await?)),
             ("POST", ["returns", sale, "plan"]) => {
