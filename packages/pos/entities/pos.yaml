@@ -4,6 +4,8 @@
   module: pos
   title_field: barcode
   description: Extra barcodes of an item (pack barcodes, supplier codes). The item's own barcode and item code scan too.
+  # What an agent's call of its record operations is (AG-4).
+  agent: {money: false, decides: false, sends: false}
   fields:
     - {name: barcode, type: data, required: true, unique: true, max_length: 64, in_list: true}
     - {name: item, type: link, to: Item, required: true, on_delete: cascade, in_list: true, in_filter: true}
@@ -44,6 +46,8 @@
   title_field: profile_name
   company_scoped: true
   description: A register (or a group of registers) and its rules.
+  # What an agent's call of its record operations is (AG-4).
+  agent: {money: false, decides: [users, payments, write_off_account, write_off_limit, cash_difference_account, tip_account, safe_account, allow_negative_stock, offline_shortfall, allow_discount_change, max_discount, allow_rate_change, approval_minutes, return_policy, named_buyer_above, blind_close, fiscal_operation], sends: false}
   fields:
     - {name: profile_name, type: data, required: true, unique: true, in_list: true}
     - {name: company, type: link, to: Company, required: true, default_expr: "user.default_company", in_list: true, in_filter: true}
@@ -107,6 +111,7 @@
       params:
         - {name: pin, label: PIN, required: true, secret: true, description: "Four to twelve digits; kept only as a hash"}
       contract:
+        agent: {money: false, destructive: false, decides: true}
         effect: transactional_action
         completion: "The caller's own till PIN is replaced; its wrong tries and any lock on it are forgotten"
         returns: {type: object, properties: {ok: {type: boolean}}}
@@ -130,6 +135,8 @@
   owner_fields: [user]
   numbering: {template: "POS-OPEN-{FY}-{seq:5}", date_field: posting_date}
   description: A cashier's session at a register, from opening float to closing count.
+  # What an agent's call of its record operations is (AG-4).
+  agent: {money: false, decides: true, sends: false}
   fields:
     - {name: pos_profile, type: link, to: PosProfile, required: true, in_list: true, in_filter: true}
     - {name: company, type: link, to: Company, required: true, fetch_from: pos_profile.company, read_only: true, in_filter: true}
@@ -164,6 +171,7 @@
         - {name: reason, label: Reason, required: true}
         - {name: sale, label: Sale, description: "The id of the sale or draft it is for; empty only for No Sale"}
       contract:
+        agent: {money: false, destructive: false, decides: true}
         effect: transactional_action
         completion: "A POS Approval exists for one act on one sale in this session, usable once before it lapses"
         returns: {type: object, properties: {approval: {type: string, format: uuid, x-ferrum-link: PosApproval}, approver: {type: string}, action: {type: string}}}
@@ -180,6 +188,7 @@
         - {name: operator, label: Their Email, required: true}
         - {name: pin, label: Their PIN, required: true, secret: true}
       contract:
+        agent: {money: false, destructive: false, decides: true}
         effect: transactional_action
         completion: "The session names who serves at its till now: its sales made online are theirs (Served By), held to the narrower of their limits and the cashier's"
         returns: {type: object, properties: {operator: {type: string}, since: {type: string, format: date-time}}}
@@ -194,6 +203,7 @@
       params:
         - {name: pin, label: Your PIN, required: true, secret: true}
       contract:
+        agent: {money: false, destructive: false, decides: true}
         effect: transactional_action
         completion: "Nobody else serves at the session's till: its sales are the cashier's own again, held to the cashier's limits"
         returns: {type: object, properties: {operator: {type: "null"}}}
@@ -208,6 +218,7 @@
         - {name: sale, label: Sale, type: link, to: PosInvoice, required: true}
         - {name: device, label: Printer, type: link, to: PosDevice, description: "The register's receipt printer it goes to; empty: the browser's print dialog"}
       contract:
+        agent: {money: false, destructive: false, decides: false}
         effect: transactional_action
         completion: "The sale's original receipt is issued once: printed through the browser's dialog, or issued to one printer until the till settles what it printed; a sale paid in cash opens that printer's drawer once"
         returns: {type: object, properties: {event: {type: string, format: uuid, x-ferrum-link: PosReceiptEvent}, kind: {type: string}, state: {type: string}, drawer: {type: boolean}}}
@@ -223,6 +234,7 @@
         - {name: approval, label: Approval, type: link, to: PosApproval, description: "When opening the drawer without a sale is beyond your limits; it covers one opening"}
         - {name: device, label: Printer, type: link, to: PosDevice, description: "The receipt printer whose drawer opens"}
       contract:
+        agent: {money: false, destructive: false, decides: true}
         effect: transactional_action
         completion: "A Drawer Opened record of kind No Sale says who opened the drawer, why and by whose approval; the till may then open it"
         returns: {type: object, properties: {event: {type: string, format: uuid, x-ferrum-link: PosDrawerEvent}, kick: {type: boolean}}}
@@ -239,6 +251,7 @@
         - {name: reason, label: Reason, description: "One of the business's reprint reasons (its id or its words) when it has some"}
         - {name: approval, label: Approval, type: link, to: PosApproval, description: "When reprinting is beyond your limits; it covers one copy"}
       contract:
+        agent: {money: false, destructive: false, decides: false}
         effect: transactional_action
         completion: "A Receipt Event records the copy or gift receipt; a copy is counted on the sale"
         returns: {type: object, properties: {event: {type: string, format: uuid, x-ferrum-link: PosReceiptEvent}, kind: {type: string}, copy_no: {type: [integer, "null"]}}}
@@ -255,6 +268,7 @@
         - {name: consent, label: Consent, type: select, options: [once, opt_in], required: true}
         - {name: language, label: Language}
       contract:
+        agent: {money: false, destructive: false, decides: true}
         effect: external_effect
         unknown_outcome: manual
         completion: "The receipt is queued to the address by the workspace's channels, with this receipt; delivery is not confirmed"
@@ -343,6 +357,8 @@
   search_fields: [cashier]
   owner_fields: [cashier]
   description: A sale (or return) at the register. Stock moves on submit; revenue, taxes and payments reach the books when the session closes.
+  # What an agent's call of its record operations is (AG-4).
+  agent: {money: {amount: grand_total}, decides: [discount_percent], sends: false, external: [submit]}
   fields:
     - {name: pos_profile, type: link, to: PosProfile, required: true, in_filter: true}
     - {name: pos_opening_entry, type: link, to: PosOpeningEntry, label: Session, in_filter: true, description: Empty = your open session at this profile}
@@ -438,6 +454,7 @@
       confirm: "Void this sale? Its stock comes back and it leaves the session's takings."
       params: [{name: reason, type: link, to: PosReason, label: Reason, required: true}, {name: approval, type: link, to: PosApproval, label: Approval, description: "When voiding sales is beyond your limits"}]
       contract:
+        agent: {money: {amount: doc.grand_total, currency: doc.currency}, destructive: true, decides: true}
         effect: transactional_action
         completion: "The sale is cancelled: its stock is back, it is out of the session's takings, and it keeps who voided it and why"
         returns: {type: object, properties: {status: {type: string}}}
@@ -451,6 +468,7 @@
       params:
         - {name: out, label: Sale Going Out, type: link, to: PosInvoice, required: true}
       contract:
+        agent: {money: {amount: doc.grand_total, currency: doc.currency}, destructive: false, decides: true}
         effect: transactional_action
         completion: "The return and the sale going out are both submitted and name each other; what came back is carried to what goes out through the register's Exchange Clearing method"
         returns: {type: object, properties: {return: {type: string, format: uuid, x-ferrum-link: PosInvoice}, sale: {type: string, format: uuid, x-ferrum-link: PosInvoice},
@@ -470,6 +488,8 @@
   numbering: {template: "POS-CASH-{FY}-{seq:5}", date_field: posting_date}
   owner_fields: [cashier]
   description: Cash put into or taken out of a drawer during a session (float top-up, petty cash payout, a drop to the safe).
+  # What an agent's call of its record operations is (AG-4).
+  agent: {money: {amount: amount, currency: currency}, decides: true, sends: false}
   fields:
     - {name: pos_opening_entry, type: link, to: PosOpeningEntry, required: true, label: Session, in_list: true, in_filter: true}
     - {name: company, type: link, to: Company, required: true, fetch_from: pos_opening_entry.company, read_only: true, in_filter: true}
@@ -524,6 +544,8 @@
   owner_fields: [user]
   numbering: {template: "POS-CLOSE-{FY}-{seq:5}", date_field: posting_date}
   description: Ends a session; submitting it consolidates the session's POS invoices into sales invoices, credit notes and payment settlements.
+  # What an agent's call of its record operations is (AG-4).
+  agent: {money: {amount: grand_total, currency: currency}, decides: true, sends: false}
   fields:
     - {name: pos_opening_entry, type: link, to: PosOpeningEntry, required: true, label: Session, in_list: true, in_filter: true}
     - {name: pos_profile, type: link, to: PosProfile, fetch_from: pos_opening_entry.pos_profile, read_only: true, in_filter: true}
@@ -566,6 +588,8 @@
   module: pos
   title_field: program_name
   company_scoped: true
+  # What an agent's call of its record operations is (AG-4).
+  agent: {money: false, decides: true, sends: false}
   fields:
     - {name: program_name, type: data, required: true, unique: true, in_list: true}
     - {name: company, type: link, to: Company, required: true, default_expr: "user.default_company", in_filter: true}
@@ -589,6 +613,8 @@
   module: pos
   company_scoped: true
   description: Points ledger, posted by sales, returns, cancellations and expiry; read-only.
+  # What an agent's call of its record operations is (AG-4).
+  agent: {money: false, decides: true, sends: false}
   fields:
     - {name: loyalty_program, type: link, to: LoyaltyProgram, required: true, in_list: true, in_filter: true}
     - {name: customer, type: link, to: Customer, required: true, in_list: true, in_filter: true}
@@ -611,6 +637,8 @@
   company_scoped: true
   title_field: item_name
   description: "Stock a till sold while it was offline beyond what the warehouse held when the sale arrived. The sale stands (the customer paid and took the goods); the difference waits here until someone counts, moves stock in or writes it off, and says so."
+  # What an agent's call of its record operations is (AG-4).
+  agent: {money: false, decides: false, sends: false}
   fields:
     - {name: pos_invoice, type: link, to: PosInvoice, read_only: true, in_list: true}
     - {name: pos_profile, type: link, to: PosProfile, read_only: true, in_list: true, in_filter: true}
@@ -633,6 +661,7 @@
       condition: "doc.status == 'Open'"
       params: [{name: resolution, type: data, label: "How it was put right (counted, moved in, written off)", required: true}]
       contract:
+        agent: {money: false, destructive: false, decides: true}
         effect: transactional_action
         completion: "The shortfall is Put Right, with how, by whom and when"
         returns: {type: object, properties: {status: {type: string}}}
@@ -657,6 +686,8 @@
   module: pos
   title_field: policy_name
   description: "How a register takes returns: within how many days of the sale, what a return without a receipt comes back at and is refunded to, the restocking fee by the goods' condition, and how an exchange carries what comes back to what goes out."
+  # What an agent's call of its record operations is (AG-4).
+  agent: {money: false, decides: true, sends: false}
   fields:
     - {name: policy_name, type: data, required: true, unique: true, in_list: true}
     - {name: window_days, type: int, default: 30, min: "0", label: Days to Return, in_list: true, description: "A sale is taken back within this many days of it; 0: no limit"}
@@ -679,6 +710,8 @@
   module: pos
   title_field: role
   description: "What a role may do at the till without someone else approving it. A person with several roles gets the most generous of them; a row naming a register applies there instead of the role's row for every register. A person none of whose roles has a row keeps the register's own discount and price settings (a POS Manager: no limit)."
+  # What an agent's call of its record operations is (AG-4).
+  agent: {money: false, decides: true, sends: false}
   fields:
     - {name: role, type: data, required: true, in_list: true, in_filter: true, description: "The role's name, as given to people (Cashier, POS Manager, or your own)"}
     - {name: pos_profile, type: link, to: PosProfile, label: Register, in_list: true, in_filter: true, description: "Empty: every register"}
@@ -700,6 +733,8 @@
   module: pos
   title_field: reason
   description: "The reasons a till offers for voiding, returning, opening the drawer without a sale or reprinting. Disable one to stop offering it."
+  # What an agent's call of its record operations is (AG-4).
+  agent: {money: false, decides: false, sends: false}
   fields:
     - {name: reason, type: data, required: true, in_list: true}
     - {name: applies_to, type: select, options: [Void, Return, No Sale, Reprint], required: true, default: Void, in_list: true, in_filter: true}
@@ -713,6 +748,8 @@
   module: pos
   title_field: action
   description: "One person's approval, by their PIN at the till, of one thing another person asked beyond their limits, for one sale or one act in their session. Written by the till's approval request; read-only."
+  # What an agent's call of its record operations is (AG-4).
+  agent: {money: false, decides: true, sends: false}
   fields:
     - {name: pos_profile, type: link, to: PosProfile, read_only: true, in_list: true, in_filter: true}
     - {name: pos_opening_entry, type: link, to: PosOpeningEntry, read_only: true, label: Session, in_filter: true}
@@ -736,6 +773,8 @@
   title_field: kind
   description: "A sale's first receipt, a receipt printed again, a gift receipt, or a receipt sent to the buyer: who, when and for which sale. Written by the receipt actions of a cashier's session; read-only. The address a receipt was sent to is in the message log, not here. An original issued to a printer waits for the till to say what it printed (Settle)."
   owner_fields: [cashier]
+  # What an agent's call of its record operations is (AG-4).
+  agent: {money: false, decides: false, sends: false}
   fields:
     - {name: pos_invoice, type: link, to: PosInvoice, read_only: true, in_list: true, in_filter: true}
     - {name: company, type: link, to: Company, read_only: true, in_filter: true}
@@ -761,6 +800,7 @@
       params:
         - {name: outcome, label: What Came Out, type: select, options: [printed, not_sent, unknown, not_printed], required: true}
       contract:
+        agent: {money: false, destructive: false, decides: true}
         effect: transactional_action
         completion: "The original says what the printer did; one that never left the till or did not print gives the sale its original back"
         returns: {type: object, properties: {state: {type: string}, original: {type: boolean}}}
@@ -773,6 +813,8 @@
   company_scoped: true
   title_field: pos_invoice
   description: "A sale made offline that the server priced again with the snapshot its till used and got another total from: the sale stands as the buyer paid it; a person looks at why (a till out of date, a rule the till does not know)."
+  # What an agent's call of its record operations is (AG-4).
+  agent: {money: false, decides: false, sends: false}
   fields:
     - {name: pos_invoice, type: link, to: PosInvoice, read_only: true, in_list: true, in_filter: true}
     - {name: pos_profile, type: link, to: PosProfile, read_only: true, in_filter: true}
@@ -793,6 +835,7 @@
       condition: "doc.status == 'Open'"
       params: [{name: resolution, type: data, label: "What was found and done", required: true}]
       contract:
+        agent: {money: false, destructive: false, decides: true}
         effect: transactional_action
         completion: "The price difference is Reviewed, with what was found, by whom and when"
         returns: {type: object, properties: {status: {type: string}}}
@@ -806,6 +849,8 @@
   title_field: customer_title
   owner_fields: [cashier]
   description: "A sale set aside at a till to finish later: its basket as the till keeps it. Made when a sale is put on hold, deleted when it is resumed or discarded. Not a sale: nothing is priced, sold or posted until it is resumed and paid."
+  # What an agent's call of its record operations is (AG-4).
+  agent: {money: false, decides: false, sends: false}
   fields:
     - {name: pos_profile, type: link, to: PosProfile, required: true, label: Register, in_list: true, in_filter: true}
     - {name: company, type: link, to: Company, required: true, fetch_from: pos_profile.company, read_only: true, in_filter: true}
