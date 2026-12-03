@@ -30,7 +30,7 @@ import { tally } from "./lib/pay";
 import { addItem, adjustLine, carriesCard, invoiceBody, keptReceipt, offlineSale, parseScan, setQty, withMethodNames, type Buyer, type CartLine, type LineCards, type QueuedSale, type Tender, type Voided } from "./lib/pos";
 import { allows, asksFor, beyond, lineProblem, rightsOf, type Approval, type Ask, type Limits, type LineAsk } from "./lib/rights";
 import { clock, clockAvailable, dropHeld, HELD_PAGE, heldSales, holdSale, registerDevices, type ClockAnswer } from "./lib/server";
-import { clockItems, clockSaid, devicePosition, wantsPlace } from "./lib/clock";
+import { clockItems, clockSaid, wantsPlace } from "./lib/clock";
 import { paired, reachable } from "./devices/link";
 import { cameraPress, shellScan } from "./devices/native";
 import { show } from "./lib/display";
@@ -153,6 +153,7 @@ export function Till({ profile, session, modes, book, manager, limits: known, re
     }
   };
   const sendPlace = async (logType: "IN" | "OUT") => {
+    const { devicePosition } = await import("./lib/position");
     const at = await devicePosition();
     if (!at) setClockNote({ tone: "error", text: tr("This device gave no position") });
     else await press(logType, at);

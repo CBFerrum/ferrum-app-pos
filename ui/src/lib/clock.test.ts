@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { clockItems, clockSaid, devicePosition, wantsPlace } from "./clock";
+import { clockItems, clockSaid, wantsPlace } from "./clock";
+import { devicePosition } from "./position";
 
 describe("the till's clock", () => {
   it("clock_in_and_out_show_only_with_hr", () => {
