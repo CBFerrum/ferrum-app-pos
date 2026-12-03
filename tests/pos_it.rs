@@ -126,6 +126,17 @@ impl T {
             .await
             .unwrap()
     }
+    /// The answer the gate kept under `key`.
+    async fn receipt(&self, key: &str) -> Option<Value> {
+        let mut tx = self.k.db.tenant_tx(self.tenant).await.unwrap();
+        sqlx::query_scalar("select response from idempotency_key where tenant_id = $1 and key = $2")
+            .bind(self.tenant)
+            .bind(key)
+            .fetch_optional(&mut *tx)
+            .await
+            .unwrap()
+            .flatten()
+    }
     /// The entries posted for a record, reversals left out: (day, debit, credit), by day.
     async fn entries(&self, source: Uuid) -> Vec<(chrono::NaiveDate, Decimal, Decimal)> {
         let mut tx = self.k.db.tenant_tx(self.tenant).await.unwrap();
@@ -1379,6 +1390,26 @@ async fn scenario() {
         "cancelling_a_closing_gives_the_invoices_back_on_one_day: the SAME day for both, the one ERP answered"
     );
     t.k.run_action(&a, "FiscalYear", fy, "reopen_period", json!({"period_start": month.to_string()})).await.expect("reopened");
+
+    // a_reversal_is_dated_like_its_original: a pay-in dated the last day of last month (open again), cancelled today. Point
+    // of Sale calls reverse_entries with today as `on` and `as_original`, so ERP dates the reversal like the movement; without
+    // `as_original` it would be dated today. (A void's `on` is the sale's own day while its period is open, so it cannot
+    // tell the two apart; the movement can.)
+    let late_in = t
+        .insert(
+            &cashier,
+            "PosCashMovement",
+            json!({"pos_opening_entry": s_month.to_string(), "movement_type": "Cash In", "amount": "25", "posting_date": last.to_string(),
+                   "account": admin_expenses.to_string(), "reason": "Float from the office"}),
+        )
+        .await;
+    let late_in = uid(&t.submit(&cashier, "PosCashMovement", uid(&late_in)).await);
+    assert_eq!(t.entries(late_in).await, vec![(last, n("25"), n("25"))], "a_reversal_is_dated_like_its_original: posted on its own day");
+    t.k.cancel(&manager, "PosCashMovement", late_in, None).await.expect("a_reversal_is_dated_like_its_original: cancelled");
+    assert_ne!(last, today);
+    assert_eq!(t.reversals(late_in).await, vec![last], "a_reversal_is_dated_like_its_original: dated like the movement, not today");
+    let kept = t.receipt(&format!("pos:reverse:{late_in}")).await.expect("a_reversal_is_dated_like_its_original: the reversal's receipt");
+    assert!(kept.to_string().contains("\"reversed\":1"), "a_reversal_is_dated_like_its_original: reverse_entries reversed one: {kept}");
 
     // a_sale_s_cost_of_goods_is_rounded_by_erp: bolts cost 100.00 for three (four at 33, two at 34: 33.333… each); three
     // lines of one bolt are valued finer than the currency, and ERP merges and rounds them: 100.00, one debit, one credit.
