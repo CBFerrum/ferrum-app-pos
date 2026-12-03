@@ -5,6 +5,8 @@
   title_field: device_name
   company_scoped: true
   description: "A receipt printer (with the cash drawer it opens), a scale or a customer display at a register, and how the till reaches it. Through an IoT Edge gateway comes later."
+  # What an agent's call of its record operations is (AG-4).
+  agent: {money: false, decides: [cash_drawer, route], sends: false}
   fields:
     - {name: device_name, type: data, required: true, in_list: true}
     - {name: profile, type: link, to: PosProfile, required: true, in_list: true, in_filter: true, label: Register}
@@ -31,6 +33,8 @@
   company_scoped: true
   title_field: kind
   description: "Each time the till opened the cash drawer: for a sale paid in cash, through the printer that printed its receipt, or as a No Sale with a reason and the right or an approval. Written by the receipt and drawer actions of a cashier's session; read-only."
+  # What an agent's call of its record operations is (AG-4).
+  agent: {money: false, decides: true, sends: false}
   fields:
     - {name: pos_opening_entry, type: link, to: PosOpeningEntry, required: true, read_only: true, in_filter: true, label: Session}
     - {name: company, type: link, to: Company, read_only: true, in_filter: true}
