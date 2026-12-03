@@ -162,6 +162,33 @@ async fn scenario() {
     let none = item(&other, "sales")["widget"]["value"].as_str().map(|v| v.parse::<rust_decimal::Decimal>().unwrap()).unwrap_or_default();
     assert_eq!(none, rust_decimal::Decimal::ZERO, "a register filter narrows the figure: {other}");
 
+    // Narrower rights: a manager limited to one company (the platform's row scope, as a workspace sets it per person) counts that
+    // company's sales only. The manager of the other company, who has no sale, counts none of Corner Shop's.
+    let other = uid(&insert(&admin, "Company", json!({"company_name": "Other Shop", "abbr": "OS", "default_currency": inr["id"]})).await);
+    let corner_manager = user("corner-manager@corner.test", &["POS Manager", "Studio User"]).await;
+    let other_manager = user("other-manager@corner.test", &["POS Manager", "Studio User"]).await;
+    k.set_user_scopes(&admin, corner_manager.user, "Company", &[cid], None).await.expect("scope");
+    k.set_user_scopes(&admin, other_manager.user, "Company", &[other], None).await.expect("scope");
+    let sum_of = |ctx: Ctx, i: &'static str| {
+        let k = k.clone();
+        async move {
+            let r = ferrum_studio::builder::dashboard_read(&k, &ctx, id, &serde_json::Map::new(), false).await.expect("opens");
+            let v = item(&r, i)["widget"]["value"].clone();
+            v.to_string().trim_matches('"').parse::<rust_decimal::Decimal>().unwrap_or_default()
+        }
+    };
+    let (own, none) = (
+        sum_of(k.load_ctx(tenant, corner_manager.user, None, "it".into()).await.unwrap(), "sales").await,
+        sum_of(k.load_ctx(tenant, other_manager.user, None, "it".into()).await.unwrap(), "sales").await,
+    );
+    assert_eq!(own, total, "a manager scoped to Corner Shop counts all of its sales");
+    assert_eq!(none, rust_decimal::Decimal::ZERO, "a manager scoped to Other Shop counts none of Corner Shop's");
+    assert_eq!(
+        sum_of(k.load_ctx(tenant, other_manager.user, None, "it".into()).await.unwrap(), "count").await,
+        rust_decimal::Decimal::ZERO,
+        "nor their number"
+    );
+
     // A cashier, who reads only their own sales, is not shown the stores dashboard at all.
     let theirs = ferrum_studio::builder::dashboard_read(&k, &cashier, id, &serde_json::Map::new(), false).await;
     assert!(theirs.is_err() && format!("{theirs:?}").contains("NotFound"), "{theirs:?}");
