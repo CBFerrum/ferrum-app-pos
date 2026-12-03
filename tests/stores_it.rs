@@ -59,7 +59,8 @@ async fn scenario() {
     let pos_packages: Vec<String> = ferrum_app_pos::packages().unwrap().iter().map(|p| p.name().to_string()).collect();
     hooks.app("pos", &pos_packages, ferrum_app_pos::register);
     hooks.own("pos", &pos_packages);
-    hooks.app("studio", &studio_pkgs, ferrum_studio::register).own("studio", &studio_pkgs);
+    let studio: Vec<String> = studio_pkgs.iter().map(|p| p.name().to_string()).collect();
+    hooks.app("studio", &studio, ferrum_studio::register).own("studio", &studio);
     let k = Kernel::boot(db, catalog, hooks, KernelSettings::default(), None).await.expect("boot");
     ferrum_domain::maintenance(&k).await.expect("partitions");
     // ...and Studio's own save checks run on every item as the workspace installs them.
