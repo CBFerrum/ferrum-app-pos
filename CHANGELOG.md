@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased (written, not yet built)
+## 0.25.0
+
+Needs ERP's `accounting` 0.4.4 (its ledger operations `post_entry` with `merge`, `reverse_entries` with `as_original`,
+`allocate`, `unallocate`); the clock needs HR's `hr` 0.14.1 and the connector with HR installed. Packages `pos` 0.1.5 and
+the new `pos_hr` 0.1.0. No database change: the connector adds an action, no table.
 
 - **Clock in and out at the till** (POS-CLOCK): the connector with HR (`connectors/hr`, package `pos_hr` 0.1.0) gives a
   register the action `clock`; the Shift menu's Clock in and Clock out record the cashier's own check-in in HR
@@ -13,6 +17,16 @@
   localization stay on ERP's crate.
 - **The shell's scanner** (S13-A5): where the app's shell can scan (the native app), the till's camera button uses it;
   elsewhere, or when it fails, the till's own camera dialog, as before.
+
+## 0.24.0
+
+Package `pos` 0.1.4. Database: new nullable fields (`PosDevice.gateway_device`, `print_operation`); the schema sync adds
+them.
+
+- **A receipt printer behind an IoT Edge gateway** (S14-10): a register's printer can be reached through a gateway
+  (route Gateway, the ops Device and its print operation). The till's bytes go as one command of the platform's ledger
+  under the original's key (`PosReceiptEvent.send_to_gateway`); what the ledger hears back settles the original
+  (printed, not sent or unknown), and only the ledger says it never left. Any browser prints through it, no pairing.
 
 ## 0.23.0
 

@@ -7,7 +7,7 @@
 
 <br>
 
-[![Version](https://img.shields.io/badge/version-0.23.0-ea580c?style=flat-square)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.25.0-ea580c?style=flat-square)](CHANGELOG.md)
 [![Licence: AGPL-3.0](https://img.shields.io/badge/licence-AGPL--3.0-blue?style=flat-square)](LICENSE)
 [![Ferrum platform](https://img.shields.io/badge/runs%20on-Ferrum-2f5bea?style=flat-square)](https://github.com/CBFerrum/Ferrum)
 ![Rust](https://img.shields.io/badge/Rust-server-b7410e?style=flat-square&logo=rust)
@@ -186,7 +186,7 @@ Ferrum Point of Sale is for shops, counters and pop-ups that sell over a counter
 - **Receipts by message.** Send a receipt to an address or number with the buyer's consent (this receipt only, or this and later ones). An opt-in puts the address on a named customer's record when it has none.
 - **A log of every receipt** (Receipt Event): the first printing, each copy and gift receipt and each message: who, when, why and by whose approval. The till asks for a receipt through its session's actions and prints the page of the event they answer.
 - **A register's devices** (Register Device): its receipt printers and the cash drawer each opens, a scale, a customer display, and how the till reaches each (USB or serial from Chrome or Edge, or a second screen). The server side is in: the original goes to one printer and waits until the till says what came out (printed, not sent, not printed, or unknown until a person says), so a print that never left gives the original back; the printer gets the receipt as lines (`pos.receipt_text`, a template the workspace edits). The till prints to them from Chrome or Edge (paired once under Shift, Devices), encoding the lines itself; a printer not paired on that computer, or another browser, prints through the browser's dialog.
-- **The cash drawer is recorded** (Drawer Opened): the server decides when it opens: for a sale paid in cash, once, through the printer that printed its original; without a sale (No Sale) only for someone whose limits allow it or with another person's approval, and one of the business's reasons. From the browser the drawer is recorded, not enforced: a tampered till could send the drawer's bytes itself; only through an IoT Edge gateway (to come) does nothing but a server-issued command reach the printer.
+- **The cash drawer is recorded** (Drawer Opened): the server decides when it opens: for a sale paid in cash, once, through the printer that printed its original; without a sale (No Sale) only for someone whose limits allow it or with another person's approval, and one of the business's reasons. From the browser the drawer is recorded, not enforced: a tampered till could send the drawer's bytes itself; only through an IoT Edge gateway does nothing but a server-issued command reach the printer.
 - **A fiscal device's seam.** A register can name the operation a country's add-on offers for its fiscal device: each sale is sent to it once after it is made, and the sale's receipt waits for the device's answer and prints it (or is marked printed when the device printed it). Nothing of a country is in Point of Sale.
 
 ### 💵 Cash management
@@ -310,7 +310,7 @@ Limits live on the server and are kept on the device so the till starts offline 
 | **Webhooks and the outbox** | Record events from the platform | An endpoint |
 | **REST and MCP** | Every record and action, within each person's permissions | An API token |
 
-Card terminals and UPI payment requests are not connected: a card or UPI payment is a method with a reference the cashier types. Receipt printers, cash drawers, scales and customer displays are described per register and reached from Chrome or Edge on a computer; through an IoT Edge gateway is to come.
+Card terminals and UPI payment requests are not connected: a card or UPI payment is a method with a reference the cashier types. Receipt printers, cash drawers, scales and customer displays are described per register and reached from Chrome or Edge on a computer, or through an IoT Edge gateway from any browser.
 
 ## 📊 How it compares
 
@@ -350,7 +350,7 @@ Leaders: Square POS, Shopify POS, Lightspeed Retail and Odoo POS (open source).
 | Multi-store sales reports | 🟡¹⁰ | ✅ | ✅ | ✅ | ✅ |
 | API and webhooks | ✅ | ✅ | ✅ | ✅ | ✅ |
 
-<sub>¹ Odoo's Community edition is open source; some features are Enterprise only. ² Square has a free plan; hardware and payments carry fees. ³ Community is free; Enterprise is paid per user. ⁴ By accounting integrations, not one data set. ⁵ Kept by the server for the cashier who held it and for POS Managers, and on the device so holding works offline; not shared with every cashier. ⁶ ERP's promotions for the Point of Sale channel, including buy-some-get-some and minimum spend; offline the till takes the ones that need no code and no first order, and a code is checked by the server. ⁷ By email or message channels the workspace has; the receipt text is a template. ⁸ One tile per template, chosen by name, where ERP's Stock Operations add-on is installed; by size and colour waits for ERP. ⁹ Someone else serves at a cashier's till with their PIN, from its lock screen: attributed and held to the narrower of the two people's limits, while the till stays signed in as the cashier, who answers for the drawer. It is not a sign-in: a person with their own drawer opens their own session. Offline nothing switches. ¹⁰ Reports are per register or company; a Studio dashboard can group by register. ¹¹ A percent off the whole sale, held to the cashier's limits, offline too; an amount off is not there yet. ¹² By category, a tab per item group; no pictures yet. ¹³ From the browser: printers and scales over USB or serial in Chrome or Edge on a computer, the camera where the browser allows it, the display in a window on a second screen; through an IoT Edge gateway is to come. Tested without the hardware. ¹⁴ Clock in and out from the till's Shift menu, recorded by HR as the cashier's own check-in at the register, where Point of Sale's connector with HR is installed; online only.</sub>
+<sub>¹ Odoo's Community edition is open source; some features are Enterprise only. ² Square has a free plan; hardware and payments carry fees. ³ Community is free; Enterprise is paid per user. ⁴ By accounting integrations, not one data set. ⁵ Kept by the server for the cashier who held it and for POS Managers, and on the device so holding works offline; not shared with every cashier. ⁶ ERP's promotions for the Point of Sale channel, including buy-some-get-some and minimum spend; offline the till takes the ones that need no code and no first order, and a code is checked by the server. ⁷ By email or message channels the workspace has; the receipt text is a template. ⁸ One tile per template, chosen by name, where ERP's Stock Operations add-on is installed; by size and colour waits for ERP. ⁹ Someone else serves at a cashier's till with their PIN, from its lock screen: attributed and held to the narrower of the two people's limits, while the till stays signed in as the cashier, who answers for the drawer. It is not a sign-in: a person with their own drawer opens their own session. Offline nothing switches. ¹⁰ Reports are per register or company; a Studio dashboard can group by register. ¹¹ A percent off the whole sale, held to the cashier's limits, offline too; an amount off is not there yet. ¹² By category, a tab per item group; no pictures yet. ¹³ From the browser: printers and scales over USB or serial in Chrome or Edge on a computer, the camera where the browser allows it, the display in a window on a second screen; a printer behind an IoT Edge gateway from any browser; in the native app, its own scanner. Tested without the hardware. ¹⁴ Clock in and out from the till's Shift menu, recorded by HR as the cashier's own check-in at the register, where Point of Sale's connector with HR is installed; online only.</sub>
 
 ### 🏆 Where Point of Sale stands out
 
@@ -366,7 +366,7 @@ Leaders: Square POS, Shopify POS, Lightspeed Retail and Odoo POS (open source).
 - 🖨️ **Hardware.** Direct receipt printing, cash drawers, card terminals, weighing scales and customer displays.
 - 📱 **A friendlier counter.** Pictures on the item tiles, size and colour buttons for variants, and a camera scan.
 - 💳 **Selling more.** Tip presets, an amount off the whole sale, special orders and layaway, and bundles.
-- 🕒 **Staff.** A time clock, and staff PIN sign-in.
+- 🕒 **Staff.** Staff PIN sign-in, and clocking while offline.
 - 🧾 **Compliance.** Certified fiscal devices by country.
 
 > [!NOTE]
@@ -376,6 +376,8 @@ Leaders: Square POS, Shopify POS, Lightspeed Retail and Odoo POS (open source).
 
 ### ✅ Recently shipped
 
+- [x] **0.25.0:** Clock in and out at the till, recorded by HR as the cashier's own check-in; the register's postings and its closing's settlement through ERP's operations; the native app's own scanner behind the camera button.
+- [x] **0.24.0:** a receipt printer behind an IoT Edge gateway, from any browser, its original settled by what the gateway did.
 - [x] **0.16.0:** tips typed at the till: the pay window adds the tip to what is to pay, online and offline.
 - [x] **0.22.0:** the till prints the original to a USB or serial receipt printer and opens its drawer, asks the cashier when a print broke off, lists receipts in doubt; a customer display on a second screen; a camera scan; a serial scale weighs a line.
 - [x] **0.21.1:** a report groups, browses and shows an item's group only for someone who may read it.
