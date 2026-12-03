@@ -1,5 +1,9 @@
-import { describe, expect, it } from "vitest";
-import { cameraPress, type Scan } from "./native";
+import { describe, expect, it, vi } from "vitest";
+import { cameraPress, shellScan, type Scan } from "./native";
+
+// The shell, faked: what `shell()` of @ferrum/client answers.
+const fake = vi.hoisted(() => ({ shell: {} as unknown }));
+vi.mock("@ferrum/client", () => ({ shell: () => fake.shell }));
 
 function run(scan: Scan | null) {
   const seen: string[] = [];
@@ -16,6 +20,14 @@ describe("the shell's scanner", () => {
     expect(await run(async () => (asked++, { cancelled: true }))).toEqual([]);
     expect(asked).toBe(1);
     expect(await run(null)).toEqual(["dialog"]);
+    // The shell's scanner only where the shell says it supports one.
+    const scan = async () => ({ cancelled: true as const });
+    fake.shell = { supports: (f: string) => f === "device.scan", device: { scan } };
+    expect(shellScan()).not.toBeNull();
+    fake.shell = { supports: () => false, device: { scan } };
+    expect(shellScan()).toBeNull();
+    fake.shell = {};
+    expect(shellScan()).toBeNull();
   });
 
   it("a_scanned_code_adds_the_item_as_typed_entry_does", async () => {
