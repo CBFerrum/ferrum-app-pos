@@ -150,7 +150,7 @@ async fn scenario() {
     }
     let sales: rust_decimal::Decimal = item(&read, "sales")["widget"]["value"].as_str().unwrap().parse().unwrap();
     assert_eq!(sales, total, "pos_items_install: today's sales: {read}");
-    assert_eq!(item(&read, "count")["widget"]["value"].as_str().map(|v| v.parse::<rust_decimal::Decimal>().unwrap()), Some(2.into()), "{read}");
+    assert_eq!(item(&read, "count")["widget"]["value"].to_string().trim_matches('"').parse::<rust_decimal::Decimal>().ok(), Some(2.into()), "{read}");
     assert!(item(&read, "methods")["widget"].to_string().contains("Cash"), "by payment method: {read}");
     // Another register's filter leaves today's figure out of it.
     let other = ferrum_studio::builder::dashboard_read(&k, &manager, id, &obj(json!({"register": Uuid::now_v7().to_string()})), false).await.expect("filtered");
