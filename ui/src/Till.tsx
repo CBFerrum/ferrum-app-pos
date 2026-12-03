@@ -32,6 +32,7 @@ import { allows, asksFor, beyond, lineProblem, rightsOf, type Approval, type Ask
 import { clock, clockAvailable, dropHeld, HELD_PAGE, heldSales, holdSale, registerDevices, type ClockAnswer } from "./lib/server";
 import { clockItems, clockSaid, devicePosition, wantsPlace } from "./lib/clock";
 import { paired, reachable } from "./devices/link";
+import { cameraPress, shellScan } from "./devices/native";
 import { show } from "./lib/display";
 import { groupOf, tabsOf, under, type Group } from "./lib/groups";
 import { tilesOf } from "./lib/variants";
@@ -785,7 +786,7 @@ export function Till({ profile, session, modes, book, manager, limits: known, re
           <Button type="submit" className="pos-btn">
             {tr("Add")}
           </Button>
-          <Button className="pos-btn" aria-label={tr("Scan with the camera")} title={tr("Scan with the camera")} onClick={() => setDialog("camera")}>
+          <Button className="pos-btn" aria-label={tr("Scan with the camera")} title={tr("Scan with the camera")} onClick={() => void cameraPress(shellScan(), () => setDialog("camera"), (code) => void scanText(code))}>
             <Camera className="size-4" aria-hidden="true" />
           </Button>
           {scale && (

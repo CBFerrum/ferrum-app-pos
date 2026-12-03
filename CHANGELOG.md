@@ -11,6 +11,8 @@
   `accounting.company.post_entry`, `reverse_entries`, `allocate` and `unallocate` (`^0.4.4`) with Point of Sale's
   granted use; ERP merges and rounds the lines as before. Package `pos` 0.1.5. Stock, pricing, promotions and
   localization stay on ERP's crate.
+- **The shell's scanner** (S13-A5): where the app's shell can scan (the native app), the till's camera button uses it;
+  elsewhere, or when it fails, the till's own camera dialog, as before.
 
 ## 0.23.0
 
