@@ -1,8 +1,8 @@
 //! Cashier sessions and the cash that moves in and out of the drawer during them.
 
+use crate::ledger::{self, Line};
 use crate::{Kind, Mode, Profile, is_manager, open_session};
 use async_trait::async_trait;
-use ferrum_app_erp::ledger::{self, Entry, Line};
 use ferrum_domain::util::{b, company, d, date, get, id, rows, s, set, sys};
 use ferrum_kernel::{Doc, DocHook, Error, FieldError, HookCtx, Result};
 use serde_json::{Value, json};
@@ -186,11 +186,10 @@ impl DocHook for CashMovementHook {
         let counter = id(doc, "account").ok_or_else(|| Error::field("account", "is required"))?;
         let amount = if matches!(s(doc, "movement_type"), Some("Cash Out" | "Safe Drop")) { -d(doc, "amount") } else { d(doc, "amount") };
         let on = date(doc, "posting_date")?;
-        let mut entry = Entry::new(co.id, on, "PosCashMovement", id(doc, "id").unwrap_or_default(), s(doc, "number").map(str::to_string));
-        entry.memo = s(doc, "reason").map(str::to_string);
-        entry.lines.push(Line::new(drawer, amount, &co.currency_code));
-        entry.lines.push(Line::new(counter, -amount, &co.currency_code).cost_center(id(doc, "cost_center")));
-        ledger::post(hc.tx, hc.ctx, entry, co.precision).await?;
+        let mid = id(doc, "id").unwrap_or_default();
+        let lines = vec![Line::new(drawer, amount), Line::new(counter, -amount).cost_center(id(doc, "cost_center"))];
+        let (number, memo) = (s(doc, "number").map(str::to_string), s(doc, "reason").map(str::to_string));
+        ledger::post(hc, co.id, on, ("PosCashMovement", mid), number, memo, lines, format!("post:{mid}")).await?;
         Ok(())
     }
 
@@ -201,8 +200,9 @@ impl DocHook for CashMovementHook {
 
     async fn on_cancel(&self, hc: &mut HookCtx<'_>, doc: &Doc) -> Result<()> {
         let co = company(hc.kernel, hc.ctx, hc.tx, id(doc, "company").unwrap_or_default()).await?;
-        let (on, _) = ledger::reversal_point(hc.tx, hc.ctx, co.id, doc).await?;
-        ledger::reverse(hc.tx, hc.ctx, "PosCashMovement", id(doc, "id").unwrap_or_default(), on, co.precision).await?;
+        // Dated like the movement while its period is open, else today (ERP's `as_original`).
+        let mid = id(doc, "id").unwrap_or_default();
+        ledger::reverse(hc, co.id, ("PosCashMovement", mid), hc.ctx.today(), format!("reverse:{mid}")).await?;
         Ok(())
     }
 }

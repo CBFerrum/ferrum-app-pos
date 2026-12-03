@@ -10,11 +10,11 @@
 //! Returns copy the prices, discounts and taxes of the sale they reverse, cannot bring back
 //! more than each line sold, and refund through what the sale was paid with.
 
+use crate::ledger::{self, Line};
 use crate::logic::{self, Act, Kind, LineAsk, Refundable, Tender};
 use crate::loyalty::{self, Program};
 use crate::{Mode, Profile, is_manager, live_session, open_session, opt_dec, rows_value};
 use async_trait::async_trait;
-use ferrum_app_erp::ledger::{self, Entry, Line};
 use ferrum_app_erp::pricing::{Side, calculate};
 use ferrum_app_erp::stock::{self, MoveIn, parse_serials};
 use ferrum_domain::util::{Company, b, company, d, date, elevated, get, id, money, posting_ts, rows, s, set, sys};
@@ -381,9 +381,10 @@ impl DocHook for PosInvoiceHook {
         let profile = Profile::load(hc.kernel, hc.ctx, hc.tx, id(doc, "pos_profile").unwrap_or_default()).await?;
         let mut co = company(hc.kernel, hc.ctx, hc.tx, id(doc, "company").unwrap_or_default()).await?;
         co.allow_negative_stock |= b(&profile.doc, "allow_negative_stock");
-        let (on, ts) = ledger::reversal_point(hc.tx, hc.ctx, co.id, doc).await?;
+        // The stock moves' day and time are still the crate's (stock is not an operation of ERP's yet).
+        let (on, ts) = ferrum_app_erp::ledger::reversal_point(hc.tx, hc.ctx, co.id, doc).await?;
         stock::reverse_moves(hc.tx, hc.ctx, &co, "PosInvoice", iid, on, ts).await?;
-        ledger::reverse(hc.tx, hc.ctx, "PosInvoice", iid, on, co.precision).await?;
+        ledger::reverse(hc, co.id, ("PosInvoice", iid), on, format!("reverse:{iid}")).await?;
         loyalty::on_cancel(hc, doc).await?;
         ferrum_app_erp::promotion::count_uses(hc, doc, -1).await?;
         let mut v = Doc::new();
@@ -1125,18 +1126,18 @@ async fn post_stock(hc: &mut HookCtx<'_>, doc: &Doc, co: &Company) -> Result<()>
     let on = date(doc, "posting_date")?;
     let posted = stock::post_moves(hc.tx, hc.ctx, co, "PosInvoice", iid, on, posting_ts(doc)?, moves, "delivered").await?;
     let cogs = co.require("cogs_account", "cost of goods sold account")?;
-    let mut entry = Entry::new(co.id, on, "PosInvoice", iid, s(doc, "number").map(str::to_string));
-    entry.memo = Some(if original.is_some() { "Goods returned at the register" } else { "Goods sold at the register" }.into());
+    let memo = Some(if original.is_some() { "Goods returned at the register" } else { "Goods sold at the register" }.to_string());
+    let mut lines = Vec::new();
     for p in &posted {
         let wh = get(hc.kernel, hc.ctx, hc.tx, "Warehouse", p.warehouse).await?;
         let account = match id(&wh, "account") {
             Some(a) => a,
             None => co.require("default_inventory_account", "default inventory account")?,
         };
-        entry.lines.push(Line::new(account, p.value, &co.currency_code));
-        entry.lines.push(Line::new(cogs, -p.value, &co.currency_code).cost_center(id(doc, "cost_center")));
+        lines.push(Line::new(account, p.value));
+        lines.push(Line::new(cogs, -p.value).cost_center(id(doc, "cost_center")));
     }
-    ledger::post(hc.tx, hc.ctx, entry, co.precision).await?;
+    ledger::post(hc, co.id, on, ("PosInvoice", iid), s(doc, "number").map(str::to_string), memo, lines, format!("post:{iid}")).await?;
     Ok(())
 }
 

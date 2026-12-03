@@ -13,12 +13,12 @@
 //! day, one journal entry a day, so no day ends with its takings owed by the customer; what the
 //! count found missing or extra is booked on the closing's own day.
 
+use crate::ledger::{self, Line};
 use crate::logic::{self, Kind, Tender};
 use crate::session::open_key;
 use crate::{Mode, Profile, is_manager, live_session, opt_dec, rows_value};
 use async_trait::async_trait;
 use chrono::NaiveDate;
-use ferrum_app_erp::ledger::{self, Entry, Line};
 use ferrum_domain::util::{Company, company, d, date, elevated, get, id, money, rows, s, set, sys};
 use ferrum_kernel::{Ctx, Doc, DocHook, Error, HookCtx, Kernel, Result, Tx};
 use rust_decimal::{Decimal, RoundingStrategy};
@@ -375,11 +375,11 @@ impl DocHook for ClosingHook {
     async fn on_cancel(&self, hc: &mut HookCtx<'_>, doc: &Doc) -> Result<()> {
         let cid = id(doc, "id").ok_or_else(|| Error::internal("no id"))?;
         let co = company(hc.kernel, hc.ctx, hc.tx, id(doc, "company").unwrap_or_default()).await?;
-        let (on, _) = ledger::reversal_point(hc.tx, hc.ctx, co.id, doc).await?;
-        // Settlements first, so the invoices have nothing allocated when they are cancelled;
-        // credit notes before the invoices they settle against.
-        ledger::unallocate(hc.kernel, hc.tx, hc.ctx, "PosClosingEntry", cid, on).await?;
-        ledger::reverse(hc.tx, hc.ctx, "PosClosingEntry", cid, on, co.precision).await?;
+        // Settlements first, so the invoices have nothing allocated when they are cancelled; credit notes before the
+        // invoices they settle against. ERP says the day (the closing's while its period is open, else today), and the
+        // closing's postings are reversed on that same day.
+        let on = ledger::unallocate(hc, co.id, ("PosClosingEntry", cid), date(doc, "posting_date")?, format!("unalloc:{cid}")).await?;
+        ledger::reverse(hc, co.id, ("PosClosingEntry", cid), on, format!("reverse:{cid}")).await?;
         let mut made = consolidated(hc, cid).await?;
         made.sort_by_key(|m| !m.1);
         for (si, _) in made {
@@ -575,14 +575,12 @@ async fn consolidate(hc: &mut HookCtx<'_>, closing: &Doc) -> Result<()> {
         }
         let mode = Mode::load(hc.kernel, hc.ctx, hc.tx, id(&r, "mode_of_payment").unwrap_or_default()).await?;
         let lines = by_day.entry(on).or_default();
-        lines.push(Line::new(mode.account(&co)?, diff, &co.currency_code).remarks(format!("{} counted at closing", mode.name)));
-        lines.push(Line::new(difference_account, -diff, &co.currency_code).remarks(if diff < Decimal::ZERO { "Cash shortage" } else { "Cash excess" }));
+        lines.push(Line::new(mode.account(&co)?, diff).remarks(format!("{} counted at closing", mode.name)));
+        lines.push(Line::new(difference_account, -diff).remarks(if diff < Decimal::ZERO { "Cash shortage" } else { "Cash excess" }));
     }
     for (day, lines) in by_day {
-        let mut entry = Entry::new(co.id, day, "PosClosingEntry", cid, s(closing, "number").map(str::to_string));
-        entry.memo = Some(format!("POS closing of session {}", s(&session, "number").unwrap_or_default()));
-        entry.lines = lines;
-        ledger::post(hc.tx, hc.ctx, entry, co.precision).await?;
+        let memo = Some(format!("POS closing of session {}", s(&session, "number").unwrap_or_default()));
+        ledger::post(hc, co.id, day, ("PosClosingEntry", cid), s(closing, "number").map(str::to_string), memo, lines, format!("post:{cid}:{day}")).await?;
     }
     for (si, invoices) in marks {
         sqlx::query(
@@ -721,17 +719,13 @@ impl Consolidation<'_> {
         // Stored value paid (or took back) its share when the sale was made, by its own payment entry.
         for p in self.pays.iter().filter(|p| ids.contains(&p.invoice) && !matches!(p.kind, Kind::Credit | Kind::StoredValue) && !p.amount.is_zero()) {
             let account = p.account.ok_or_else(|| Error::internal("a POS payment has no account"))?;
-            lines.push(Line::new(account, p.amount, &co.currency_code));
+            lines.push(Line::new(account, p.amount));
             settled += p.amount;
         }
         let write_off: Decimal = group.iter().map(|i| i.write_off_amount.unwrap_or_default()).sum();
         if !write_off.is_zero() {
             let account = id(&self.profile.doc, "write_off_account").map(Ok).unwrap_or_else(|| co.require("round_off_account", "round off account"))?;
-            lines.push(
-                Line::new(account, write_off, &co.currency_code)
-                    .cost_center(id(&self.profile.doc, "write_off_cost_center"))
-                    .remarks("Written off at the register"),
-            );
+            lines.push(Line::new(account, write_off).cost_center(id(&self.profile.doc, "write_off_cost_center")).remarks("Written off at the register"));
             settled += write_off;
         }
         if settled.is_zero() {
@@ -742,14 +736,14 @@ impl Consolidation<'_> {
         for inv in group.iter().filter(|i| i.tip_amount.is_some_and(|t| t > Decimal::ZERO)) {
             let tip = inv.tip_amount.unwrap_or_default();
             let account = inv.tip_account.ok_or_else(|| Error::internal("a tipped sale has no tips account"))?;
-            lines.push(Line::new(account, -tip, &co.currency_code).remarks("Tips taken at the register"));
+            lines.push(Line::new(account, -tip).remarks("Tips taken at the register"));
             tips += tip;
         }
         // What paid for the goods settles the invoice. The allocation keeps its outstanding amount and status in step (ERP's ledger does).
         let invoiced = settled - tips;
         if !invoiced.is_zero() {
-            ledger::allocate(hc.kernel, hc.tx, hc.ctx, co.id, m.id, "PosClosingEntry", closing, on, invoiced, invoiced).await?;
-            lines.push(Line::new(m.debit_to, -invoiced, &co.currency_code).customer(Some(customer)).against("SalesInvoice", m.id));
+            ledger::allocate(hc, co.id, m.id, ("PosClosingEntry", closing), on, invoiced, format!("alloc:{closing}:{}:{on}", m.id)).await?;
+            lines.push(Line::new(m.debit_to, -invoiced).customer(Some(customer)).against("SalesInvoice", m.id));
         }
         Ok(())
     }

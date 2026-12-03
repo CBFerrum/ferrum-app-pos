@@ -6,6 +6,11 @@
   register the action `clock`; the Shift menu's Clock in and Clock out record the cashier's own check-in in HR
   (`hr.employee_checkin.create`), made at the register, once per press. HR's refusals are shown in its words; one asking
   for a place offers this device's position.
+- **Ledger postings and invoice settlement go through ERP's operations** (pos-interapp): cash movements, a sale's cost
+  of goods, a closing's entries per day, their reversals and the closing's settlement of its invoices call
+  `accounting.company.post_entry`, `reverse_entries`, `allocate` and `unallocate` (`^0.4.4`) with Point of Sale's
+  granted use; ERP merges and rounds the lines as before. Package `pos` 0.1.5. Stock, pricing, promotions and
+  localization stay on ERP's crate.
 
 ## 0.23.0
 

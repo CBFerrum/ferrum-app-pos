@@ -1,8 +1,14 @@
 package: pos
-version: 0.1.3
+version: 0.1.5
 label: Point of Sale
 description: Registers and cashier sessions, fast offline-tolerant POS invoices with split payments and returns, loyalty points, cash control, and end-of-day consolidation into sales invoices and the books.
 depends: [core, accounting, inventory, selling]
+# The register's ledger postings, their reversals and the closing's settlement of its invoices, through ERP's operations.
+uses:
+  - {capability: accounting.company.post_entry, version: "^0.4.4"}
+  - {capability: accounting.company.reverse_entries, version: "^0.4.4"}
+  - {capability: accounting.company.allocate, version: "^0.4.4"}
+  - {capability: accounting.company.unallocate, version: "^0.4.4"}
 
 # Modes of payment and their accounts per company are ERP's (accounting). The till's own fields
 # stay the columns they were when Point of Sale defined the entity (0.6.1 and before), so its rows,

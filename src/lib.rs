@@ -13,6 +13,7 @@ mod devices;
 pub use devices::GatewayReceipts;
 mod invoice;
 mod keys;
+mod ledger;
 mod limits;
 mod logic;
 mod loyalty;
@@ -211,6 +212,25 @@ pub fn packages() -> std::result::Result<Vec<ferrum_meta::Package>, ferrum_meta:
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_register_posts_no_ledger_line_through_the_crate() {
+        let files = [("session.rs", include_str!("session.rs")), ("closing.rs", include_str!("closing.rs")), ("invoice.rs", include_str!("invoice.rs"))];
+        for (name, code) in files {
+            for crate_call in [
+                "ferrum_app_erp::ledger::{",
+                "ferrum_app_erp::ledger::post",
+                "ferrum_app_erp::ledger::reverse(",
+                "ferrum_app_erp::ledger::allocate",
+                "ferrum_app_erp::ledger::unallocate",
+            ] {
+                assert!(!code.contains(crate_call), "{name} still calls {crate_call}");
+            }
+        }
+        let points: usize = files.iter().map(|(_, c)| c.matches("ferrum_app_erp::ledger::reversal_point").count()).sum();
+        assert_eq!(points, 1, "the stock moves' reversal point stays, once, in invoice.rs");
+        assert!(files[2].1.contains("ferrum_app_erp::ledger::reversal_point"));
+    }
+
     #[test]
     fn the_connector_with_hr_ships_its_own_package() {
         assert!(super::HR_CONNECTOR_MANIFEST.contains("packages: [pos_hr]"), "{}", super::HR_CONNECTOR_MANIFEST);
