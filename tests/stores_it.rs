@@ -61,6 +61,10 @@ async fn scenario() {
     hooks.own("pos", &pos_packages);
     let studio: Vec<String> = studio_pkgs.iter().map(|p| p.name().to_string()).collect();
     hooks.app("studio", &studio, ferrum_studio::register).own("studio", &studio);
+    // The dashboard's built-in report chart reads the app's own report, so the app's reports are registered as the server does.
+    for source in ferrum_app_pos::reports() {
+        ferrum_domain::reports::add_source(source);
+    }
     let k = Kernel::boot(db, catalog, hooks, KernelSettings::default(), None).await.expect("boot");
     ferrum_domain::maintenance(&k).await.expect("partitions");
     // ...and Studio's own save checks run on every item as the workspace installs them.
