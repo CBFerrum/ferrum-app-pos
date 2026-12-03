@@ -1,5 +1,5 @@
 package: pos
-version: 0.1.2
+version: 0.1.3
 label: Point of Sale
 description: Registers and cashier sessions, fast offline-tolerant POS invoices with split payments and returns, loyalty points, cash control, and end-of-day consolidation into sales invoices and the books.
 depends: [core, accounting, inventory, selling]
@@ -341,3 +341,97 @@ messages:
 
 # Its own tables (sql/001_loyalty.sql): staff PIN hashes and the tills' signed snapshots; neither holds money (AG-4).
 plain_tables: [pos_staff_pin, pos_snapshot]
+
+# The stores dashboard (S8-A-POS), installed with Studio: sales by store and register, by hour, by payment method, with
+# store, register and period filters. Every figure is read with the viewer's own rights; shared with POS Managers.
+studio:
+  - entity: NumberCard
+    name: POS sales today
+    record:
+      module: pos
+      format: currency
+      description: "Sales made at the registers in the period (returns and drafts left out), in the company's currency"
+      spec: {entity: PosInvoice, filters: [[status, "in", [Paid, Unpaid, Consolidated]]], measures: [{fn: sum, field: base_grand_total}],
+             date_range: {field: posting_date, from: today, to: today}, compare: previous_period}
+      accepts: {store: pos_profile.warehouse, register: pos_profile}
+      sharing: roles
+      roles: [{role: POS Manager}]
+  - entity: NumberCard
+    name: POS sales count today
+    record:
+      module: pos
+      format: int
+      spec: {entity: PosInvoice, filters: [[status, "in", [Paid, Unpaid, Consolidated]]], measures: [{fn: count}],
+             date_range: {field: posting_date, from: today, to: today}, compare: previous_period}
+      accepts: {store: pos_profile.warehouse, register: pos_profile}
+      sharing: roles
+      roles: [{role: POS Manager}]
+  - entity: NumberCard
+    name: POS returns today
+    record:
+      module: pos
+      format: currency
+      description: "What returns gave back in the period (a negative amount)"
+      spec: {entity: PosInvoice, filters: [[status, "=", Return]], measures: [{fn: sum, field: base_grand_total}],
+             date_range: {field: posting_date, from: today, to: today}}
+      accepts: {store: pos_profile.warehouse, register: pos_profile}
+      direction: Lower is better
+      sharing: roles
+      roles: [{role: POS Manager}]
+  - entity: DashboardChart
+    name: POS sales by store and register
+    record:
+      module: pos
+      chart_type: matrix
+      x_field: pos_profile
+      group_field: pos_profile.warehouse
+      source: query
+      spec: {entity: PosInvoice, filters: [[status, "in", [Paid, Unpaid, Consolidated]]],
+             group_by: [{field: pos_profile}, {field: pos_profile.warehouse}], measures: [{fn: sum, field: base_grand_total}],
+             date_range: {field: posting_date, from: today, to: today}}
+      accepts: {store: pos_profile.warehouse, register: pos_profile}
+      sharing: roles
+      roles: [{role: POS Manager}]
+  - entity: DashboardChart
+    name: POS sales by payment method
+    record:
+      module: pos
+      chart_type: donut
+      source: query
+      spec: {entity: PosInvoice, filters: [[status, "in", [Paid, Unpaid, Consolidated]]],
+             group_by: [{field: payments.mode_of_payment}], measures: [{fn: sum, field: payments.amount}],
+             date_range: {field: posting_date, from: today, to: today}}
+      accepts: {store: pos_profile.warehouse, register: pos_profile}
+      sharing: roles
+      roles: [{role: POS Manager}]
+  - entity: DashboardChart
+    name: POS sales by hour
+    record:
+      module: pos
+      chart_type: bar
+      source: builtin
+      builtin_report: pos_hourly_sales
+      builtin_params: {}
+      x_field: hour
+      y_fields: [grand_total]
+      accepts: {store: false, register: pos_profile}
+      sharing: roles
+      roles: [{role: POS Manager}]
+  - entity: Dashboard
+    name: Stores
+    record:
+      module: pos
+      refresh_interval: 300
+      filters:
+        - {name: store, label: Store, type: link, to: Warehouse}
+        - {name: register, label: Register, type: link, to: PosProfile}
+        - {name: period, label: Period, type: date_range, default: {from: today, to: today}}
+      layout:
+        - {i: sales, x: 0, y: 0, w: 4, h: 2, type: card, card: POS sales today}
+        - {i: count, x: 4, y: 0, w: 4, h: 2, type: card, card: POS sales count today}
+        - {i: returns, x: 8, y: 0, w: 4, h: 2, type: card, card: POS returns today}
+        - {i: stores, x: 0, y: 2, w: 6, h: 4, type: chart, chart: POS sales by store and register}
+        - {i: methods, x: 6, y: 2, w: 6, h: 4, type: chart, chart: POS sales by payment method}
+        - {i: hours, x: 0, y: 6, w: 12, h: 4, type: chart, chart: POS sales by hour}
+      sharing: roles
+      roles: [{role: POS Manager}]
