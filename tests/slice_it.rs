@@ -1035,6 +1035,101 @@ async fn scenario() {
         .to_string();
     assert!(report.contains("<td>Tips</td>") && report.contains("7.00"), "receipt_and_shift_report_show_the_tip: {report}");
 
+    // a_closing_of_six_hundred_tipped_sales_posts_one_merged_entry_per_day: 300 sales yesterday and 300 today at one
+    // register, each 1.10 with a tip of 1.00 in cash. The closing's lines (a payment and a tip a sale, more than the 500 an
+    // entry takes unmerged) go to ERP merged: one entry a day, one tips line in each, each under its day's key.
+    let today = a.today();
+    let yesterday = today.pred_opt().unwrap();
+    let years =
+        t.k.list(
+            &a,
+            "FiscalYear",
+            &ListQuery { filters: ferrum_kernel::query::parse_filters(&json!({"company": cid.to_string()})).unwrap(), ..Default::default() },
+        )
+        .await
+        .unwrap()
+        .rows;
+    let day_of = |v: &Value| chrono::NaiveDate::parse_from_str(v.as_str().unwrap(), "%Y-%m-%d").unwrap();
+    if !years.iter().any(|y| day_of(&y["start_date"]) <= yesterday && yesterday <= day_of(&y["end_date"])) {
+        // Today is a year's first day: yesterday's year is made, as nothing posts into a year that is not there.
+        let start = years.iter().map(|y| day_of(&y["start_date"])).min().unwrap();
+        t.insert(
+            &a,
+            "FiscalYear",
+            json!({"year_name": "The year before", "company": cid.to_string(), "start_date": (start - chrono::Months::new(12)).to_string(),
+                   "end_date": start.pred_opt().unwrap().to_string()}),
+        )
+        .await;
+    }
+    let token = uid(&t.insert(&a, "Item", item("TOKEN")).await);
+    t.insert(&a, "ItemPrice", json!({"item": token.to_string(), "price_list": selling["id"], "rate": "1", "valid_from": "2020-01-01"})).await;
+    let tokens_in = t
+        .insert(
+            &a,
+            "StockEntry",
+            json!({"company": cid.to_string(), "purpose": "Opening Stock", "posting_date": yesterday.to_string(),
+                   "items": [{"item": token.to_string(), "qty": "600", "basic_rate": "0.5", "target_warehouse": stores.to_string()}]}),
+        )
+        .await;
+    t.k.submit(&a, "StockEntry", uid(&tokens_in), None).await.expect("tokens in stock");
+    let jar = uid(&t
+        .insert(
+            &a,
+            "PosProfile",
+            json!({"profile_name": "Tip Jar", "company": cid.to_string(), "warehouse": stores.to_string(), "price_list": selling["id"], "customer": walk_in.to_string(),
+                   "invoice_prefix": "TJ", "payments": [{"mode_of_payment": cash["id"], "is_default": true}], "tip_account": tips["id"]}),
+        )
+        .await);
+    let jar_shift = t.insert(&cashier, "PosOpeningEntry", json!({"pos_profile": jar.to_string(), "posting_date": yesterday.to_string()})).await;
+    let jar_shift = uid(&t.k.submit(&cashier, "PosOpeningEntry", uid(&jar_shift), None).await.expect("a session at the jar since yesterday"));
+    for day in [yesterday, today] {
+        for _ in 0..300 {
+            t.sell(
+                &cashier,
+                json!({"pos_profile": jar.to_string(), "posting_date": day.to_string(), "items": [{"item": token.to_string(), "qty": "1"}],
+                       "payments": [pay(&cash, "2.10")], "tip_amount": "1"}),
+            )
+            .await;
+        }
+    }
+    let jar_close = t.insert(&manager, "PosClosingEntry", json!({"pos_opening_entry": jar_shift.to_string()})).await;
+    let jar_close =
+        t.k.submit(&manager, "PosClosingEntry", uid(&jar_close), None).await.expect("a_closing_of_six_hundred_tipped_sales_posts_one_merged_entry_per_day");
+    assert_eq!(dec(&jar_close["tips"]), n("600"), "a_closing_of_six_hundred_tipped_sales_posts_one_merged_entry_per_day: the shift's tips");
+    let jar_close = uid(&jar_close);
+    let per_day: Vec<(chrono::NaiveDate, i64, i64, Decimal)> = {
+        let mut tx = t.k.db.tenant_tx(tenant).await.unwrap();
+        sqlx::query_as(
+            "select e.posting_date, count(distinct e.id), count(l.*) filter (where l.account_id = $3), coalesce(sum(l.credit) filter (where l.account_id = $3), 0) \
+             from journal_entry e join journal_line l on l.tenant_id = e.tenant_id and l.entry_id = e.id \
+             where e.tenant_id = $1 and e.source_id = $2 and e.reversal_of is null group by 1 order by 1",
+        )
+        .bind(tenant)
+        .bind(jar_close)
+        .bind(uid(&tips))
+        .fetch_all(&mut *tx)
+        .await
+        .unwrap()
+    };
+    assert_eq!(
+        per_day,
+        vec![(yesterday, 1, 1, n("300")), (today, 1, 1, n("300"))],
+        "a_closing_of_six_hundred_tipped_sales_posts_one_merged_entry_per_day: (day, entries, tips lines, tips)"
+    );
+    for day in [yesterday, today] {
+        let key = format!("pos:post:{jar_close}:{day}");
+        let kept: i64 = {
+            let mut tx = t.k.db.tenant_tx(tenant).await.unwrap();
+            sqlx::query_scalar("select count(*) from idempotency_key where tenant_id = $1 and key = $2")
+                .bind(tenant)
+                .bind(&key)
+                .fetch_one(&mut *tx)
+                .await
+                .unwrap()
+        };
+        assert_eq!(kept, 1, "a_closing_of_six_hundred_tipped_sales_posts_one_merged_entry_per_day: the day's key {key}");
+    }
+
     // ───────────── devices: the original to one printer, its drawer, No Sale, the fiscal seam (S14-10) ─────────────
     // A register's devices are records (a widget costs 132 with its tax by now). Printing the original names the printer: issued once under the sale's lock, then
     // settled by what the printer did (a print that never left gives the original back); a sale paid in cash opens that

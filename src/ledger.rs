@@ -42,16 +42,18 @@ impl Line {
         self.remarks = Some(remarks.into());
         self
     }
-    /// The row ERP takes: a debit or a credit as decimal text; nothing for a zero amount.
+    /// The row ERP takes: a debit or a credit as decimal text, at most 9 decimals (what `merge` takes: a return's stock
+    /// value is finer, its rate kept to 12); nothing for a zero amount.
     fn row(&self) -> Option<Value> {
-        if self.amount.is_zero() {
+        let amount = self.amount.round_dp(9);
+        if amount.is_zero() {
             return None;
         }
         let mut r = json!({"account": self.account});
-        if self.amount > Decimal::ZERO {
-            r["debit"] = json!(self.amount.to_string());
+        if amount > Decimal::ZERO {
+            r["debit"] = json!(amount.to_string());
         } else {
-            r["credit"] = json!((-self.amount).to_string());
+            r["credit"] = json!((-amount).to_string());
         }
         if let Some(c) = self.customer {
             r["customer"] = json!(c);

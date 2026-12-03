@@ -116,6 +116,68 @@ impl T {
         let id = self.k.create_user(&self.admin, email, email, Some("Correct-Horse-9"), &[role.into()], false).await.expect("user");
         self.k.load_ctx(self.tenant, id, None, "it".into()).await.expect("ctx")
     }
+    /// The gate's receipts kept under `key` (an app's own key is kept as `{app}:{key}`).
+    async fn receipts(&self, key: &str) -> i64 {
+        let mut tx = self.k.db.tenant_tx(self.tenant).await.unwrap();
+        sqlx::query_scalar("select count(*) from idempotency_key where tenant_id = $1 and key = $2")
+            .bind(self.tenant)
+            .bind(key)
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap()
+    }
+    /// The entries posted for a record, reversals left out: (day, debit, credit), by day.
+    async fn entries(&self, source: Uuid) -> Vec<(chrono::NaiveDate, Decimal, Decimal)> {
+        let mut tx = self.k.db.tenant_tx(self.tenant).await.unwrap();
+        sqlx::query_as(
+            "select posting_date, total_debit, total_credit from journal_entry where tenant_id = $1 and source_id = $2 and reversal_of is null \
+             order by posting_date",
+        )
+        .bind(self.tenant)
+        .bind(source)
+        .fetch_all(&mut *tx)
+        .await
+        .unwrap()
+    }
+    /// The days the entries of a record were reversed on.
+    async fn reversals(&self, source: Uuid) -> Vec<chrono::NaiveDate> {
+        let mut tx = self.k.db.tenant_tx(self.tenant).await.unwrap();
+        sqlx::query_scalar(
+            "select r.posting_date from journal_entry r join journal_entry e on e.tenant_id = r.tenant_id and e.id = r.reversal_of \
+             where r.tenant_id = $1 and e.source_id = $2 order by 1",
+        )
+        .bind(self.tenant)
+        .bind(source)
+        .fetch_all(&mut *tx)
+        .await
+        .unwrap()
+    }
+    /// The allocations a settling record made: (its entity, the invoice, day, amount, a reversal), in the order made.
+    async fn allocations(&self, by: Uuid) -> Vec<(String, Uuid, chrono::NaiveDate, Decimal, bool)> {
+        let mut tx = self.k.db.tenant_tx(self.tenant).await.unwrap();
+        sqlx::query_as(
+            "select payment_entity, open_item_id, posting_date, amount, reversal_of is not null from allocation where tenant_id = $1 and payment_id = $2 \
+             order by reversal_of is not null, created_at",
+        )
+        .bind(self.tenant)
+        .bind(by)
+        .fetch_all(&mut *tx)
+        .await
+        .unwrap()
+    }
+    /// The lines of the entries posted for a record: (account, debit, credit), by account.
+    async fn lines_of(&self, source: Uuid) -> Vec<(String, Decimal, Decimal)> {
+        let mut tx = self.k.db.tenant_tx(self.tenant).await.unwrap();
+        sqlx::query_as(
+            "select a.account_name, l.debit, l.credit from journal_line l join journal_entry e on e.tenant_id = l.tenant_id and e.id = l.entry_id \
+             join e_account a on a.tenant_id = l.tenant_id and a.id = l.account_id where l.tenant_id = $1 and e.source_id = $2 order by 1",
+        )
+        .bind(self.tenant)
+        .bind(source)
+        .fetch_all(&mut *tx)
+        .await
+        .unwrap()
+    }
     /// Every journal entry balances, the trial balance balances, stock equals its accounts.
     async fn books_balance(&self, company: Uuid) {
         let tb = self.report(&self.admin, "trial_balance", &[("company", company.to_string())]).await;
@@ -1178,4 +1240,253 @@ async fn scenario() {
     t.k.cancel(&manager, "PosClosingEntry", uid(&closed), None).await.expect("cancelled_closing_takes_the_tip_back: cancelled");
     assert_eq!(t.gl("Tips Payable").await, tips_before, "cancelled_closing_takes_the_tip_back");
     t.books_balance(cid).await;
+
+    // ───────────── pos-interapp: postings, reversals and settlements through ERP's operations, under the register's keys ─────────────
+    let today = a.today();
+    let lamp = uid(&t.insert(&a, "Item", item("LAMP", json!({}))).await);
+    t.insert(&a, "ItemPrice", json!({"item": lamp.to_string(), "price_list": selling["id"], "rate": "120", "valid_from": "2020-01-01"})).await;
+    let lamps_in = t
+        .insert(
+            &a,
+            "StockEntry",
+            json!({"company": cid.to_string(), "purpose": "Opening Stock", "posting_date": last.to_string(),
+                   "items": [{"item": lamp.to_string(), "qty": "20", "basic_rate": "50", "target_warehouse": stores.to_string()}]}),
+        )
+        .await;
+    t.submit(&a, "StockEntry", uid(&lamps_in)).await;
+    let mut desks = Vec::new();
+    for (name, prefix) in [("Ledger Desk", "LD"), ("Month Desk", "MD"), ("Closed Desk", "CD")] {
+        let desk = t
+            .insert(
+                &a,
+                "PosProfile",
+                json!({"profile_name": name, "company": cid.to_string(), "warehouse": stores.to_string(), "price_list": selling["id"],
+                       "customer": walk_in.to_string(), "invoice_prefix": prefix,
+                       "payments": [{"mode_of_payment": cash["id"], "is_default": true, "allow_in_returns": true}]}),
+            )
+            .await;
+        desks.push(uid(&desk));
+    }
+    let (ledger_desk, month_desk, closed_desk) = (desks[0], desks[1], desks[2]);
+    let opened_on = |profile: Uuid, day: chrono::NaiveDate| {
+        let (t, cashier) = (&t, &cashier);
+        async move {
+            let s = t.insert(cashier, "PosOpeningEntry", json!({"pos_profile": profile.to_string(), "posting_date": day.to_string()})).await;
+            uid(&t.submit(cashier, "PosOpeningEntry", uid(&s)).await)
+        }
+    };
+    // A lamp is 120 and its VAT 12: 132.00, paid exactly in cash.
+    let a_lamp = |profile: Uuid, day: chrono::NaiveDate| json!({"pos_profile": profile.to_string(), "posting_date": day.to_string(), "items": [line(lamp, "1")], "payments": [pay(&cash, "132")]});
+
+    // a_cash_movement_posts_and_reverses_through_the_gate: a pay-out of 50.00 is one entry, under the gate's receipt
+    // `pos:post:{movement}`; cancelled, it is reversed once (`pos:reverse:{movement}`) and the drawer's account is back.
+    let s_ledger = opened_on(ledger_desk, today).await;
+    let drawer_before = t.gl("Cash").await;
+    let payout = t
+        .insert(
+            &cashier,
+            "PosCashMovement",
+            json!({"pos_opening_entry": s_ledger.to_string(), "movement_type": "Cash Out", "amount": "50", "account": admin_expenses.to_string(), "reason": "Window cleaner"}),
+        )
+        .await;
+    let payout = uid(&t.submit(&cashier, "PosCashMovement", uid(&payout)).await);
+    assert_eq!(t.entries(payout).await, vec![(today, n("50"), n("50"))], "a_cash_movement_posts_and_reverses_through_the_gate: one entry");
+    assert_eq!(t.receipts(&format!("pos:post:{payout}")).await, 1, "a_cash_movement_posts_and_reverses_through_the_gate: the key of its posting");
+    assert_eq!(t.gl("Cash").await - drawer_before, n("-50"), "a_cash_movement_posts_and_reverses_through_the_gate: out of the drawer");
+    t.k.cancel(&manager, "PosCashMovement", payout, None).await.expect("a_cash_movement_posts_and_reverses_through_the_gate: cancelled");
+    assert_eq!(t.reversals(payout).await, vec![today], "a_cash_movement_posts_and_reverses_through_the_gate: reversed 1, like the movement");
+    assert_eq!(t.receipts(&format!("pos:reverse:{payout}")).await, 1, "a_cash_movement_posts_and_reverses_through_the_gate: the key of its reversal");
+    assert_eq!(t.gl("Cash").await, drawer_before, "a_cash_movement_posts_and_reverses_through_the_gate: the drawer's account back to its balance");
+
+    // a_closing_settles_its_invoices_through_erp_once: three cash sales of 132.00 make one invoice; the closing settles it
+    // through ERP's allocate, once, under `pos:alloc:{closing}:{invoice}:{day}`, and posts one balanced entry that day.
+    let mut three = Vec::new();
+    for _ in 0..3 {
+        three.push(uid(&t.sell(&cashier, a_lamp(ledger_desk, today)).await));
+    }
+    let closing = t.insert(&manager, "PosClosingEntry", json!({"pos_opening_entry": s_ledger.to_string()})).await;
+    let settling = uid(&t.submit(&manager, "PosClosingEntry", uid(&closing)).await);
+    let invoice_of = |sale: Uuid| {
+        let t = &t;
+        async move { t.get("PosInvoice", sale).await["consolidated_invoice"].as_str().map(|s| s.parse::<Uuid>().unwrap()) }
+    };
+    let si = invoice_of(three[0]).await.expect("a_closing_settles_its_invoices_through_erp_once: consolidated");
+    for sale in &three {
+        assert_eq!(invoice_of(*sale).await, Some(si), "a_closing_settles_its_invoices_through_erp_once: one invoice for the three");
+    }
+    let inv = t.get("SalesInvoice", si).await;
+    assert_eq!(
+        (inv["status"].clone(), dec(&inv["outstanding_amount"])),
+        (json!("Paid"), n("0.00")),
+        "a_closing_settles_its_invoices_through_erp_once: {inv:?}"
+    );
+    let settled_once = vec![("PosClosingEntry".to_string(), si, today, n("396"), false)];
+    assert_eq!(t.allocations(settling).await, settled_once, "a_closing_settles_its_invoices_through_erp_once: one live allocation");
+    assert_eq!(t.receipts(&format!("pos:alloc:{settling}:{si}:{today}")).await, 1, "a_closing_settles_its_invoices_through_erp_once: the allocation's key");
+    assert_eq!(t.entries(settling).await, vec![(today, n("396.00"), n("396.00"))], "a_closing_settles_its_invoices_through_erp_once: one entry, balanced");
+    assert_eq!(t.receipts(&format!("pos:post:{settling}:{today}")).await, 1, "a_closing_settles_its_invoices_through_erp_once: the day's key");
+    let again = t.k.submit(&manager, "PosClosingEntry", settling, None).await;
+    assert!(again.is_err(), "a_closing_settles_its_invoices_through_erp_once: submitted once: {again:?}");
+    assert_eq!(t.allocations(settling).await, settled_once, "a_closing_settles_its_invoices_through_erp_once: still one allocation");
+
+    // cancelling_a_closing_gives_the_invoices_back_on_one_day: in an open period, the allocation's reversal (ERP's
+    // unallocate) and the journal's reversal are both dated the closing's posting date.
+    t.k.cancel(&manager, "PosClosingEntry", settling, None).await.expect("cancelling_a_closing_gives_the_invoices_back_on_one_day: cancelled");
+    let undone = |allocs: Vec<(String, Uuid, chrono::NaiveDate, Decimal, bool)>| -> Vec<(chrono::NaiveDate, Decimal, bool)> {
+        allocs.into_iter().map(|a| (a.2, a.3, a.4)).collect()
+    };
+    assert_eq!(
+        undone(t.allocations(settling).await),
+        vec![(today, n("396"), false), (today, n("-396"), true)],
+        "cancelling_a_closing_gives_the_invoices_back_on_one_day: 396.00 given back to the invoice"
+    );
+    assert_eq!(t.reversals(settling).await, vec![today], "cancelling_a_closing_gives_the_invoices_back_on_one_day: the entry reversed that day");
+    assert_eq!(
+        (t.receipts(&format!("pos:unalloc:{settling}")).await, t.receipts(&format!("pos:reverse:{settling}")).await),
+        (1, 1),
+        "cancelling_a_closing_gives_the_invoices_back_on_one_day: the keys"
+    );
+    // The day is the one ERP answered, for both: two closings of sales made on the last day of last month, one dated in
+    // that month, one dated in this month but not today; the month is closed, then both are cancelled. The first's
+    // reversals are dated today (its period is closed); the second's on its own posting date, its entry's original day
+    // being closed (were the journal reversed with today instead of ERP's answer, it would be dated today).
+    let ahead_on = if today.day() == 1 { today.succ_opt().unwrap() } else { today.with_day(1).unwrap() };
+    assert_ne!(ahead_on, today);
+    let (s_month, s_closed) = (opened_on(month_desk, last).await, opened_on(closed_desk, last).await);
+    for desk in [month_desk, closed_desk] {
+        for _ in 0..3 {
+            t.sell(&cashier, a_lamp(desk, last)).await;
+        }
+    }
+    let ahead = t.insert(&manager, "PosClosingEntry", json!({"pos_opening_entry": s_month.to_string(), "posting_date": ahead_on.to_string()})).await;
+    let ahead = uid(&t.submit(&manager, "PosClosingEntry", uid(&ahead)).await);
+    let behind = t.insert(&manager, "PosClosingEntry", json!({"pos_opening_entry": s_closed.to_string(), "posting_date": last.to_string()})).await;
+    let behind = uid(&t.submit(&manager, "PosClosingEntry", uid(&behind)).await);
+    for c in [ahead, behind] {
+        assert_eq!(t.entries(c).await, vec![(last, n("396"), n("396"))], "the sales' day, whatever the closing's date");
+    }
+    t.k.run_action(&a, "FiscalYear", fy, "close_period", json!({"period_start": month.to_string()})).await.expect("last month closed");
+    t.k.cancel(&manager, "PosClosingEntry", behind, None).await.expect("cancelling_a_closing_gives_the_invoices_back_on_one_day: in a closed period");
+    assert_eq!(
+        (undone(t.allocations(behind).await), t.reversals(behind).await),
+        (vec![(last, n("396"), false), (today, n("-396"), true)], vec![today]),
+        "cancelling_a_closing_gives_the_invoices_back_on_one_day: the closing's period closed, both today"
+    );
+    t.k.cancel(&manager, "PosClosingEntry", ahead, None).await.expect("cancelling_a_closing_gives_the_invoices_back_on_one_day: ahead");
+    assert_eq!(
+        (undone(t.allocations(ahead).await), t.reversals(ahead).await),
+        (vec![(last, n("396"), false), (ahead_on, n("-396"), true)], vec![ahead_on]),
+        "cancelling_a_closing_gives_the_invoices_back_on_one_day: the SAME day for both, the one ERP answered"
+    );
+    t.k.run_action(&a, "FiscalYear", fy, "reopen_period", json!({"period_start": month.to_string()})).await.expect("reopened");
+
+    // a_sale_s_cost_of_goods_is_rounded_by_erp: bolts cost 100.00 for three (four at 33, two at 34: 33.333… each); three
+    // lines of one bolt are valued finer than the currency, and ERP merges and rounds them: 100.00, one debit, one credit.
+    let bolt = uid(&t.insert(&a, "Item", item("BOLT", json!({}))).await);
+    t.insert(&a, "ItemPrice", json!({"item": bolt.to_string(), "price_list": selling["id"], "rate": "10", "valid_from": "2020-01-01"})).await;
+    let bolts_in = t
+        .insert(
+            &a,
+            "StockEntry",
+            json!({"company": cid.to_string(), "purpose": "Opening Stock", "items": [
+                {"item": bolt.to_string(), "qty": "4", "basic_rate": "33", "target_warehouse": stores.to_string()},
+                {"item": bolt.to_string(), "qty": "2", "basic_rate": "34", "target_warehouse": stores.to_string()}]}),
+        )
+        .await;
+    t.submit(&a, "StockEntry", uid(&bolts_in)).await;
+    let bolts = t
+        .sell(
+            &cashier,
+            json!({"pos_profile": ledger_desk.to_string(), "items": [line(bolt, "1"), line(bolt, "1"), line(bolt, "1")], "payments": [pay(&cash, "33")]}),
+        )
+        .await;
+    assert_eq!(
+        t.lines_of(uid(&bolts)).await,
+        vec![("Cost of Goods Sold".to_string(), n("0"), n("100.00")), ("Stock In Hand".to_string(), n("100.00"), n("0"))],
+        "a_sale_s_cost_of_goods_is_rounded_by_erp"
+    );
+    assert_eq!(t.receipts(&format!("pos:post:{}", uid(&bolts))).await, 1, "a_sale_s_cost_of_goods_is_rounded_by_erp: the sale's key");
+
+    // without_erp_s_operations_a_closing_says_what_is_missing: last, as it starts the database again.
+    older_accounting().await;
+}
+
+/// without_erp_s_operations_a_closing_says_what_is_missing: a workspace whose ERP `accounting` is 0.4.3, older than the
+/// operations Point of Sale uses: a sale of a service posts nothing, and its closing is refused, naming what is missing.
+async fn older_accounting() {
+    let url = std::env::var("FERRUM_POS_TEST_DATABASE_URL").unwrap_or_else(|_| "postgres://ferrum:ferrum@localhost:5432/ferrum_pos_test".into());
+    let db = Db::connect(DbConfig { url: url.clone(), max_connections: 10, ..Default::default() }).await.expect("connect");
+    sqlx::raw_sql("drop schema if exists vault cascade; drop schema if exists public cascade; create schema public;").execute(&db.pool).await.expect("reset");
+    ferrum_kernel::vault::open(&db, opener(&url), false).await.expect("the vault");
+    let mut packages = ferrum_domain::packages().expect("platform packages");
+    let mut erp = ferrum_app_erp::packages().expect("ERP's packages");
+    for p in erp.iter_mut().filter(|p| p.name() == "accounting") {
+        p.manifest.version = "0.4.3".to_string();
+    }
+    packages.extend(erp);
+    packages.extend(ferrum_app_hr::packages().expect("HR's packages"));
+    packages.extend(ferrum_app_pos::packages().expect("app packages"));
+    let catalog = Catalog::from_packages(packages).expect("catalog");
+    let mut hooks = HookRegistry::default();
+    ferrum_domain::register(&mut hooks);
+    let erp_packages: Vec<String> = ferrum_app_erp::packages().unwrap().iter().map(|p| p.name().to_string()).collect();
+    hooks.app("erp", &[], ferrum_app_erp::register);
+    hooks.own("erp", &erp_packages);
+    let pos_packages: Vec<String> = ferrum_app_pos::packages().unwrap().iter().map(|p| p.name().to_string()).collect();
+    hooks.app("pos", &pos_packages, ferrum_app_pos::register);
+    hooks.own("pos", &pos_packages);
+    let k = Kernel::boot(db, catalog, hooks, KernelSettings::default(), None).await.expect("boot");
+    ferrum_domain::maintenance(&k).await.expect("partitions");
+    let tenant = k
+        .create_tenant(NewTenant {
+            slug: "older".into(),
+            name: "Older Shop".into(),
+            admin_email: "admin@older.test".into(),
+            admin_password: "Correct-Horse-9".into(),
+            admin_name: None,
+            packages: vec!["pos".into()],
+            settings: Some(json!({"fiscal_year_start_month": 4})),
+        })
+        .await
+        .expect("tenant");
+    let session = k.login("older", "admin@older.test", "Correct-Horse-9").await.expect("login");
+    let admin = k.load_ctx(tenant, session.user, Some(session.token_version), "it".into()).await.expect("ctx");
+    let t = T { k: k.clone(), tenant, admin };
+    let a = t.admin.clone();
+    let inr = t.find_one("Currency", json!({"code": "INR"})).await;
+    let cid = uid(&t.insert(&a, "Company", json!({"company_name": "Older Shop", "abbr": "OS", "default_currency": inr["id"]})).await);
+    let stores = uid(&t.find_one("Warehouse", json!({"warehouse_name": "Stores", "company": cid.to_string()})).await);
+    let products = t.find_one("ItemGroup", json!({"group_name": "Products"})).await;
+    let nos = t.find_one("Uom", json!({"uom_name": "Nos"})).await;
+    let selling = t.find_one("PriceList", json!({"price_list_name": "Standard Selling"})).await;
+    let cash = t.find_one("ModeOfPayment", json!({"mode_name": "Cash"})).await;
+    let walk_in = uid(&t.find_one("Customer", json!({"customer_name": "Walk-in Customer"})).await);
+    // A service: no stock moves, so its sale posts nothing; only the closing needs ERP's operations.
+    let fitting = uid(&t
+        .insert(
+            &a,
+            "Item",
+            json!({"item_code": "FITTING", "item_name": "fitting", "item_group": products["id"], "stock_uom": nos["id"], "is_stock_item": false}),
+        )
+        .await);
+    t.insert(&a, "ItemPrice", json!({"item": fitting.to_string(), "price_list": selling["id"], "rate": "100", "valid_from": "2020-01-01"})).await;
+    let till = uid(&t
+        .insert(
+            &a,
+            "PosProfile",
+            json!({"profile_name": "Old Till", "company": cid.to_string(), "warehouse": stores.to_string(), "price_list": selling["id"],
+                   "customer": walk_in.to_string(), "invoice_prefix": "OT", "payments": [{"mode_of_payment": cash["id"], "is_default": true}]}),
+        )
+        .await);
+    let cashier = t.user("cashier@older.test", "Cashier").await;
+    let manager = t.user("manager@older.test", "POS Manager").await;
+    let open = t.insert(&cashier, "PosOpeningEntry", json!({"pos_profile": till.to_string()})).await;
+    let open = uid(&t.submit(&cashier, "PosOpeningEntry", uid(&open)).await);
+    t.sell(&cashier, json!({"pos_profile": till.to_string(), "items": [line(fitting, "1")], "payments": [pay(&cash, "110")]})).await;
+    let closing = t.insert(&manager, "PosClosingEntry", json!({"pos_opening_entry": open.to_string()})).await;
+    let refused = t.k.submit(&manager, "PosClosingEntry", uid(&closing), None).await;
+    assert!(
+        matches!(refused, Err(Error::Invalid(ref m)) if m.contains("Point of Sale needs ERP's accounting.company.allocate (ERP 0.44 or later)")),
+        "without_erp_s_operations_a_closing_says_what_is_missing: {refused:?}"
+    );
 }
