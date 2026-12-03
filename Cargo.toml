@@ -12,6 +12,7 @@ ferrum-kernel = { git = "https://github.com/CBFerrum/Ferrum", branch = "main" }
 ferrum-meta = { git = "https://github.com/CBFerrum/Ferrum", branch = "main" }
 ferrum-domain = { git = "https://github.com/CBFerrum/Ferrum", branch = "main" }
 ferrum-app-erp = { git = "https://github.com/CBFerrum/ferrum-app-erp", branch = "main" }
+ferrum-ops = { git = "https://github.com/CBFerrum/Ferrum", branch = "main" }
 ferrum-calc = { git = "https://github.com/CBFerrum/Ferrum", branch = "main" }
 ferrum-erp-pricing = { git = "https://github.com/CBFerrum/ferrum-app-erp", branch = "main" }
 hex = "0.4"

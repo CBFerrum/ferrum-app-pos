@@ -790,7 +790,22 @@
        description: "An original issued to a printer: Issued until the till says what came out; Unknown until a person does"}
     - {name: device, type: link, to: PosDevice, read_only: true, label: Printer}
     - {name: settled_by, type: data, read_only: true}
+    - {name: gateway_command, type: data, read_only: true, label: Gateway Command, description: "The command of the platform's ledger that took the receipt to a printer behind an IoT Edge gateway"}
   actions:
+    - name: send_to_gateway
+      label: Send to the Printer
+      permission: read
+      hidden: true
+      condition: "doc.state == 'Issued'"
+      condition_message: "This receipt is settled already"
+      params:
+        - {name: hex, label: Bytes (Hex), type: text, required: true, description: "What the till encoded for the printer, as hex: at most 64 KB"}
+      contract:
+        agent: {money: false, destructive: false, decides: false}
+        effect: external_effect
+        unknown_outcome: reconcile
+        completion: "One command of the platform's ledger carries the bytes to the IoT Edge device the printer is, once for this original; what the ledger hears back settles it"
+        returns: {type: object, properties: {command: {type: string, format: uuid}, state: {type: string}}}
     - name: settle
       label: Settle
       permission: read

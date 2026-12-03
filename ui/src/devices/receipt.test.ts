@@ -41,6 +41,12 @@ describe("printing an original", () => {
     expect(a.said.at(-1)).toBe("settle:e1:not_printed");
   });
 
+  it("gateway_sent_is_settled_by_the_ledger: the till settles nothing it handed to the gateway", async () => {
+    const a = calls("sent");
+    expect((await printOriginal(printer, a.c)).outcome).toBe("sent");
+    expect(a.said).toEqual(["issue:d1", "encode:Pin 2", "send"]);
+  });
+
   it("kicks only when the register says so, and writes nothing a device printed", async () => {
     const a = calls("printed", { state: "Issued", drawer: false });
     await printOriginal(printer, a.c);

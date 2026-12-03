@@ -32,8 +32,9 @@ export async function printOriginal(device: Doc, calls: PrintCalls): Promise<Pri
     // Nothing was written: the lines or the encoder failed before the printer was reached.
     outcome = "not_sent";
   }
-  // Said once; if this is lost the original stays Issued and the register's Receipts in doubt has it.
-  await calls.settle(issued.event, outcome).catch(() => {});
+  // Said once; if this is lost the original stays Issued and the register's Receipts in doubt has it. A gateway's ledger
+  // says itself what came out.
+  if (outcome !== "sent") await calls.settle(issued.event, outcome).catch(() => {});
   return { outcome, event: issued.event };
 }
 

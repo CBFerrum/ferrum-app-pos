@@ -4,7 +4,7 @@
   module: pos
   title_field: device_name
   company_scoped: true
-  description: "A receipt printer (with the cash drawer it opens), a scale or a customer display at a register, and how the till reaches it. Through an IoT Edge gateway comes later."
+  description: "A receipt printer (with the cash drawer it opens), a scale or a customer display at a register, and how the till reaches it: from the browser, a second screen, or a printer on the shop's network through an IoT Edge gateway."
   # What an agent's call of its record operations is (AG-4).
   agent: {money: false, decides: [cash_drawer, route], sends: false}
   fields:
@@ -12,8 +12,12 @@
     - {name: profile, type: link, to: PosProfile, required: true, in_list: true, in_filter: true, label: Register}
     - {name: company, type: link, to: Company, fetch_from: profile.company, read_only: true, in_filter: true}
     - {name: kind, type: select, options: [Receipt Printer, Scale, Customer Display], required: true, in_list: true}
-    - {name: route, type: select, options: [Browser USB, Browser Serial, Second Screen], required: true, in_list: true,
-       description: "How the till reaches it: USB or serial from the browser (Chrome, Edge), or a second screen on the same computer for a customer display"}
+    - {name: route, type: select, options: [Browser USB, Browser Serial, Gateway, Second Screen], required: true, in_list: true,
+       description: "How the till reaches it: USB or serial from the browser (Chrome, Edge), a receipt printer on the shop's network through an IoT Edge gateway (any browser), or a second screen on the same computer for a customer display"}
+    - {name: gateway_device, type: data, label: IoT Edge Device, visible_if: "doc.route == 'Gateway'",
+       description: "The id of the IoT Edge device the printer is (its definition has receipt.print, as the receipt-printer template does)"}
+    - {name: print_operation, type: data, default: receipt.print, label: Print Operation, visible_if: "doc.route == 'Gateway'",
+       description: "The operation the device was commissioned for that takes the receipt's bytes as hex"}
     - {name: baud, type: int, default: 9600, visible_if: "doc.route == 'Browser Serial'"}
     - {name: columns, type: int, default: 48, min: 16, max: 64, description: "Characters a line holds: 48 on 80 mm paper, 32 on 58 mm; 20 on a pole display"}
     - {name: code_page, type: data, description: "Empty: chosen by the encoder per line"}

@@ -675,6 +675,7 @@ export function ReceiptDialog({
       if (drivers && printer) {
         const done = await drivers.toPrinter(session, saleId, printer);
         if (done.outcome === "printed") setNote({ tone: "success", text: tr("Printed. Another is a copy, marked as one.") });
+        else if (done.outcome === "sent") setNote({ tone: "success", text: tr("Sent to the printer through the shop's gateway. If nothing comes out, it shows under Receipts in doubt.") });
         else if (done.outcome === "not_sent") setNote({ tone: "warning", text: tr("The printer could not be reached, so nothing was printed. Check that it is on and plugged in, then press again.") });
         else setDoubt(done.event);
         return;

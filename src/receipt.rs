@@ -130,6 +130,7 @@ impl ferrum_kernel::DocHook for ReceiptEventHook {
     async fn action(&self, hc: &mut HookCtx<'_>, name: &str, doc: &Doc, params: &Value) -> Result<Option<Value>> {
         match name {
             "settle" => settle(hc, doc, params).await.map(Some),
+            "send_to_gateway" => send_to_gateway(hc, doc, params).await.map(Some),
             _ => Ok(None),
         }
     }
@@ -145,33 +146,53 @@ async fn settle(hc: &mut HookCtx<'_>, event: &Doc, params: &Value) -> Result<Val
         return Err(Error::Forbidden("a receipt is settled by the cashier who printed it or a manager".into()));
     }
     let eid = id(event, "id").ok_or_else(|| Error::internal("an event without an id"))?;
-    let now: Option<(Option<String>, Option<String>)> =
-        sqlx::query_as("select kind, state from e_pos_receipt_event where tenant_id = $1 and id = $2 for update")
+    let outcome = text(params, "outcome").unwrap_or_default();
+    let by = ctx.email.to_lowercase();
+    settle_tx(hc.kernel, ctx, hc.tx, eid, outcome, &by, false).await
+}
+
+/// What the ledger heard of a gateway's command, for original `event` (`devices::GatewayReceipts`): applied when the
+/// original is still open to it, else nothing (a report that comes late or twice never moves a receipt back).
+pub(crate) async fn settle_from_ledger(k: &Kernel, ctx: &Ctx, tx: &mut ferrum_kernel::Tx, event: Uuid, outcome: &str) -> Result<()> {
+    match settle_tx(k, ctx, tx, event, outcome, "gateway", true).await {
+        Ok(_) | Err(Error::Invalid(_)) | Err(Error::NotFound(_)) => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
+/// Settles an original under its row lock: from Issued, or from Unknown to what is final. `ledger` says the gateway's ledger
+/// speaks; for a receipt it carried, only the ledger says it never left (`not_sent`): a person says whether it printed.
+async fn settle_tx(k: &Kernel, ctx: &Ctx, tx: &mut ferrum_kernel::Tx, eid: Uuid, outcome: &str, by: &str, ledger: bool) -> Result<Value> {
+    let now: Option<(Option<String>, Option<String>, Option<String>, Option<Uuid>)> =
+        sqlx::query_as("select kind, state, gateway_command, pos_invoice from e_pos_receipt_event where tenant_id = $1 and id = $2 for update")
             .bind(ctx.tenant)
             .bind(eid)
-            .fetch_optional(&mut **hc.tx)
+            .fetch_optional(&mut **tx)
             .await?;
-    let Some((Some(kind), state)) = now else { return Err(Error::NotFound("receipt".into())) };
-    if kind != "Original" || !matches!(state.as_deref(), Some("Issued" | "Unknown")) {
+    let Some((Some(kind), state, command, sale)) = now else { return Err(Error::NotFound("receipt".into())) };
+    let open = match state.as_deref() {
+        Some("Issued") => true,
+        Some("Unknown") => outcome != "unknown",
+        _ => false,
+    };
+    if kind != "Original" || !open {
         return Err(Error::invalid("This receipt is settled already"));
     }
-    let outcome = text(params, "outcome").unwrap_or_default();
+    if outcome == "not_sent" && command.is_some() && !ledger {
+        return Err(Error::field("outcome", "the gateway's ledger says whether it was sent: say whether it printed"));
+    }
     let state = match outcome {
         "printed" => "Printed",
         "unknown" => "Unknown",
         "not_sent" | "not_printed" => {
-            let sale = id(event, "pos_invoice").ok_or_else(|| Error::internal("a receipt without its sale"))?;
+            let sale = sale.ok_or_else(|| Error::internal("a receipt without its sale"))?;
             // The sale's lock, as issuing takes it: its original goes back to be printed again.
-            hc.kernel.get_tx(&sys(ctx), hc.tx, "PosInvoice", sale, true).await?;
+            k.get_tx(&sys(ctx), tx, "PosInvoice", sale, true).await?;
             let mut back = Doc::new();
             back.insert("receipt_printed".into(), json!(false));
-            hc.kernel.set_values_tx(&elevated(ctx), hc.tx, "PosInvoice", sale, back).await?;
+            k.set_values_tx(&elevated(ctx), tx, "PosInvoice", sale, back).await?;
             if outcome == "not_sent" {
-                sqlx::query("delete from e_pos_drawer_event where tenant_id = $1 and receipt_event = $2")
-                    .bind(ctx.tenant)
-                    .bind(eid)
-                    .execute(&mut **hc.tx)
-                    .await?;
+                sqlx::query("delete from e_pos_drawer_event where tenant_id = $1 and receipt_event = $2").bind(ctx.tenant).bind(eid).execute(&mut **tx).await?;
             }
             "Not Printed"
         }
@@ -180,10 +201,64 @@ async fn settle(hc: &mut HookCtx<'_>, event: &Doc, params: &Value) -> Result<Val
     let mut v = Doc::new();
     v.insert("state".into(), json!(state));
     if state != "Unknown" {
-        v.insert("settled_by".into(), json!(ctx.email.to_lowercase()));
+        v.insert("settled_by".into(), json!(by));
     }
-    hc.kernel.set_values_tx(&elevated(ctx), hc.tx, "PosReceiptEvent", eid, v).await?;
+    k.set_values_tx(&elevated(ctx), tx, "PosReceiptEvent", eid, v).await?;
     Ok(json!({"state": state, "original": state == "Not Printed"}))
+}
+
+/// The most hex a receipt's command carries: 64 KB of bytes (a long receipt with a QR as an image).
+const MAX_HEX: usize = 128 * 1024;
+
+/// `send_to_gateway {hex}` of an original issued to a printer behind an IoT Edge gateway: the till's bytes become one
+/// command of the platform's ledger to the device the printer is, in this transaction, under the original's own key
+/// (`pos.receipt:{event}`), so a press whose answer was lost is answered with the same command. Only from Issued, by the
+/// cashier who issued it or a manager; what the ledger hears back settles it (`devices::GatewayReceipts`).
+async fn send_to_gateway(hc: &mut HookCtx<'_>, event: &Doc, params: &Value) -> Result<Value> {
+    let ctx = hc.ctx;
+    if !s(event, "cashier").is_some_and(|c| c.eq_ignore_ascii_case(&ctx.email)) && !is_manager(ctx) {
+        return Err(Error::Forbidden("a receipt goes to the printer from the till that issued it or by a manager".into()));
+    }
+    let hex = text(params, "hex").unwrap_or_default().trim().to_ascii_lowercase();
+    if hex.is_empty() || hex.len() % 2 != 0 || hex.len() > MAX_HEX || !hex.bytes().all(|c| c.is_ascii_hexdigit()) {
+        return Err(Error::field("hex", "is the printer's bytes as hex: two digits a byte, at most 64 KB"));
+    }
+    let eid = id(event, "id").ok_or_else(|| Error::internal("an event without an id"))?;
+    let now: Option<(Option<String>, Option<String>, Option<Uuid>)> =
+        sqlx::query_as("select kind, state, device from e_pos_receipt_event where tenant_id = $1 and id = $2 for update")
+            .bind(ctx.tenant)
+            .bind(eid)
+            .fetch_optional(&mut **hc.tx)
+            .await?;
+    let Some((Some(kind), state, device)) = now else { return Err(Error::NotFound("receipt".into())) };
+    if kind != "Original" || state.as_deref() != Some("Issued") {
+        return Err(Error::invalid("This receipt is settled already"));
+    }
+    let not_gateway = || Error::invalid("this receipt was not issued to a printer behind a gateway");
+    let dev = hc.kernel.get_tx(&sys(ctx), hc.tx, "PosDevice", device.ok_or_else(not_gateway)?, false).await?;
+    if s(&dev, "route") != Some("Gateway") {
+        return Err(not_gateway());
+    }
+    let target: Uuid = s(&dev, "gateway_device").and_then(|g| g.parse().ok()).ok_or_else(not_gateway)?;
+    let issued = ferrum_ops::commands::issue(
+        hc.tx,
+        ctx,
+        ferrum_ops::commands::NewCommand {
+            target,
+            operation: s(&dev, "print_operation").unwrap_or("receipt.print").to_string(),
+            payload: json!({"hex": hex}),
+            expires_in_secs: 120,
+            dedupe_key: Some(format!("pos.receipt:{eid}")),
+            workflow_id: Some(format!("pos-receipt:{eid}")),
+            issuer: ferrum_ops::commands::Issuer::Engine,
+            ..Default::default()
+        },
+    )
+    .await?;
+    let mut v = Doc::new();
+    v.insert("gateway_command".into(), json!(issued.id));
+    hc.kernel.set_values_tx(&elevated(ctx), hc.tx, "PosReceiptEvent", eid, v).await?;
+    Ok(json!({"command": issued.id, "state": issued.state.as_str()}))
 }
 
 /// `GET /paper/{event}?language=&format=pdf`: the page of a receipt event (the first receipt, a copy, a gift receipt), for the

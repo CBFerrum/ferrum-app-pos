@@ -1,6 +1,7 @@
 //! A register's devices (S16, POS-DEV): its receipt printers and the cash drawer each may open, a scale, a customer
-//! display. The till reaches a device from the browser (WebUSB, Web Serial) or on a second screen; through an IoT Edge
-//! gateway comes later. The server decides when the drawer opens and records each opening (`PosDrawerEvent`): for a sale
+//! display. The till reaches a device from the browser (WebUSB, Web Serial), on a second screen, or, for a receipt printer
+//! on the shop's network, through an IoT Edge gateway: the till's bytes go as one command of the platform's ledger
+//! (`receipt.rs` `send_to_gateway`) and what the ledger hears back settles the original (`GatewayReceipts`). The server decides when the drawer opens and records each opening (`PosDrawerEvent`): for a sale
 //! paid in cash, once, when its original goes to a printer with a drawer (`receipt.rs`); without a sale (No Sale) only
 //! with the right to or another person's approval, and one of the business's reasons. A tampered till could still send
 //! a drawer's bytes itself: what the server guarantees is that every opening it causes is recorded with who and why.
@@ -23,7 +24,7 @@ pub struct DeviceHook;
 
 #[async_trait::async_trait]
 impl ferrum_kernel::DocHook for DeviceHook {
-    async fn validate(&self, _hc: &mut HookCtx<'_>, doc: &Doc) -> Result<()> {
+    async fn validate(&self, hc: &mut HookCtx<'_>, doc: &Doc) -> Result<()> {
         let mut errors = Vec::new();
         let kind = s(doc, "kind").unwrap_or_default();
         let route = s(doc, "route").unwrap_or_default();
@@ -31,10 +32,24 @@ impl ferrum_kernel::DocHook for DeviceHook {
         let fits = match kind {
             "Customer Display" => matches!(route, "Second Screen" | "Browser Serial"),
             "Scale" => route == "Browser Serial",
-            _ => matches!(route, "Browser USB" | "Browser Serial"),
+            _ => matches!(route, "Browser USB" | "Browser Serial" | "Gateway"),
         };
         if !fits {
             errors.push(FieldError::new("route", format!("a {} is not reached this way", kind.to_lowercase())));
+        }
+        // A printer behind a gateway is an IoT Edge device of this workspace, read through the platform's records.
+        if fits && route == "Gateway" {
+            let named = s(doc, "gateway_device").and_then(|g| g.parse::<Uuid>().ok());
+            let installed = hc.ctx.schema.packages.iter().any(|p| p == "ops");
+            let found = match named {
+                Some(d) if installed => hc.kernel.get_tx(&sys(hc.ctx), hc.tx, "Device", d, false).await.is_ok(),
+                _ => false,
+            };
+            if !installed {
+                errors.push(FieldError::new("route", "a printer is reached through a gateway where IoT Edge is installed"));
+            } else if !found {
+                errors.push(FieldError::new("gateway_device", "name the IoT Edge device the printer is"));
+            }
         }
         if kind != "Receipt Printer" && s(doc, "cash_drawer").is_some_and(|c| c != "None") {
             errors.push(FieldError::new("cash_drawer", "only a receipt printer opens a cash drawer"));
@@ -168,5 +183,47 @@ impl JobHandler for Fiscalise {
         k.set_values_tx(&system, &mut tx, "PosInvoice", sale, v).await?;
         tx.commit().await?;
         Ok(answer)
+    }
+}
+
+/// What the ledger hears of a receipt's command, for an original sent through a gateway (`workflow_id` `pos-receipt:{event}`):
+/// Completed is printed; Refused, Expired or Rejected never reached the printer (the sale gets its original back); Failed,
+/// Aborted or OutcomeUnknown is Unknown until a person says. Each event is taken once, and an original moves only from Issued
+/// (or from Unknown to what is final), so a late or repeated report never moves it back.
+pub struct GatewayReceipts;
+
+const GATEWAY_CONSUMER: &str = "pos.gateway_receipts";
+
+#[async_trait::async_trait]
+impl ferrum_kernel::EventSink for GatewayReceipts {
+    async fn on_event(&self, k: &Kernel, ev: &ferrum_kernel::outbox::Event) -> Result<()> {
+        if !ev.topic.starts_with("ops.command.") {
+            return Ok(());
+        }
+        let Some(event) =
+            ev.payload.get("workflow_id").and_then(Value::as_str).and_then(|w| w.strip_prefix("pos-receipt:")).and_then(|e| e.parse::<Uuid>().ok())
+        else {
+            return Ok(());
+        };
+        let outcome = match ev.payload.get("state").and_then(Value::as_str).unwrap_or_default() {
+            "Completed" => "printed",
+            "Refused" | "Expired" | "Rejected" => "not_sent",
+            "Failed" | "Aborted" | "OutcomeUnknown" => "unknown",
+            _ => return Ok(()),
+        };
+        let schema = k.registry.schema(ev.tenant_id).await?;
+        if !schema.packages.iter().any(|p| p == "pos") {
+            return Ok(());
+        }
+        let ctx = ferrum_kernel::Ctx::system(ev.tenant_id, schema);
+        ferrum_kernel::with_retry(|| async {
+            let mut tx = k.db.tenant_tx(ev.tenant_id).await?;
+            if ferrum_kernel::outbox::first_time(&mut tx, ev.tenant_id, GATEWAY_CONSUMER, ev.id).await? {
+                crate::receipt::settle_from_ledger(k, &ctx, &mut tx, event, outcome).await?;
+            }
+            tx.commit().await?;
+            Ok(())
+        })
+        .await
     }
 }

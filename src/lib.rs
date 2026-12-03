@@ -9,6 +9,7 @@
 mod buyer;
 mod closing;
 mod devices;
+pub use devices::GatewayReceipts;
 mod invoice;
 mod keys;
 mod limits;
@@ -56,6 +57,7 @@ pub fn register(h: &mut HookRegistry) {
         .register("PosDevice", Arc::new(devices::DeviceHook))
         .register("PosDrawerEvent", Arc::new(masters::EngineOnly))
         .add_job_handler(Arc::new(devices::Fiscalise))
+        .add_event_sink(Arc::new(devices::GatewayReceipts))
         .register("SalesInvoice", Arc::new(closing::ConsolidatedGuard))
         .add_site("pos", site);
 }

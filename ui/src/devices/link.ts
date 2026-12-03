@@ -4,7 +4,8 @@
 // next press without asking. What a write ended as is told apart, because a receipt that never left must be printable
 // again and one that may have printed must not: nothing written → `not_sent`; a write that broke off → `unknown`.
 
-export type Outcome = "printed" | "not_sent" | "unknown";
+/** `sent`: handed to the gateway's ledger, which says what came out (the till settles nothing itself). */
+export type Outcome = "printed" | "not_sent" | "unknown" | "sent";
 export type Route = "Browser USB" | "Browser Serial";
 
 interface UsbEndpoint { endpointNumber: number; direction: "in" | "out"; type: string }
@@ -38,7 +39,8 @@ const nav = () => globalThis.navigator as unknown as { usb?: Usb; serial?: Seria
 export function reachable(route: string): boolean {
   if (route === "Browser USB") return !!nav()?.usb;
   if (route === "Browser Serial") return !!nav()?.serial;
-  return route === "Second Screen";
+  // A gateway is the server's to reach: any browser prints through it.
+  return route === "Second Screen" || route === "Gateway";
 }
 
 const KEY = (device: string) => `ferrum.pos.device.${device}`;

@@ -132,6 +132,11 @@ export type Settled = "printed" | "not_sent" | "unknown" | "not_printed";
 export const settleReceipt = (event: string, outcome: Settled) =>
   till<{ state: string; original: boolean }>(docPath("PosReceiptEvent", event, "actions", "settle"), { method: "POST", body: { outcome }, idempotencyKey: `settle:${event}:${outcome}` });
 
+/** `send_to_gateway` of an original issued to a printer behind an IoT Edge gateway: the till's bytes, as hex, become one
+ *  command of the platform's ledger under the original's own key (a press whose answer was lost gets the same command). */
+export const sendToGateway = (event: string, hex: string) =>
+  till<{ command: string; state: string }>(docPath("PosReceiptEvent", event, "actions", "send_to_gateway"), { method: "POST", body: { hex }, idempotencyKey: `gateway:${event}` });
+
 /** The register's devices (printers, scales, displays) this person may read, not disabled. */
 export const registerDevices = (profile: string, signal?: AbortSignal) =>
   till<{ rows: Doc[] }>(docPath("PosDevice"), {
